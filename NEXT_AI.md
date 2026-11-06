@@ -1,6 +1,6 @@
 # 下一位 AI：从这里接手
 
-> 最新产品轮次：修复用户实机报告的 Cloudflare 自动部署 404/10404。原因是表单一个值同时充当账号 ID 和项目名；现已拆成独立的「Cloudflare 账号 ID」（32 位十六进制）与「主站项目名称」两栏，分别校验，作品子目标改为向「作品项目」推送而不再指回主站项目。已有单元/表单/双宽度浏览器回归，仍未对真实账号跑通端到端上传，也未打包。
+> 最新产品轮次：按 Cloudflare 官方直传协议重写自动部署（承接实机 404 与 405 两次失败）。404 是账号 ID 与项目名混用一个输入框；405 是资产接口位置与请求形状写错——现在按 `upload-token → /pages/assets/check-missing → /pages/assets/upload → multipart /deployments → 轮询 latest_stage` 执行，`_headers`/`_redirects` 作为部署配置而非资产。本地测试安装包已生成（见 [UPDATE.md](<UPDATE.md>)），正式 1.0.1 安装包未改；仍未对真实账号跑通端到端上传。
 >
 > 前轮：GitHub Pages 自动部署（`github_pages` 目标，仅显式点击部署，独立 `gh-pages` 分支）。真实主站产物为 `site/dist/site`。详见 [GitHub Pages 指南](<docs/guides/github-pages.md>)；1.0.1 安装包未更新，未做真实账户部署。
 >

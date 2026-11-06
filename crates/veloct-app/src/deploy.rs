@@ -954,9 +954,33 @@ mod tests {
         list.upsert(config);
         list.write(dir.path()).unwrap();
 
+        // The documented direct-upload sequence: an upload token, the asset hash check on the API
+        // root, the deployment, then the status poll that decides success.
         let client = FakeHttpClient::new()
-            .on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#)
-            .on_url_contains("/deployments", 200, r#"{"result":{"url":"https://my-site.pages.dev"}}"#);
+            .on_method_and_url(
+                veloct_core::http::HttpMethod::Get,
+                "/upload-token",
+                200,
+                r#"{"result":{"jwt":"jwt"}}"#,
+            )
+            .on_method_and_url(
+                veloct_core::http::HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                r#"{"result":[]}"#,
+            )
+            .on_method_and_url(
+                veloct_core::http::HttpMethod::Post,
+                "/deployments",
+                200,
+                r#"{"result":{"id":"dep-1","url":"https://my-site.pages.dev"}}"#,
+            )
+            .on_method_and_url(
+                veloct_core::http::HttpMethod::Get,
+                "/deployments/",
+                200,
+                r#"{"result":{"url":"https://my-site.pages.dev","latest_stage":{"name":"deploy","status":"success"}}}"#,
+            );
         let outcome = deploy_with_client(dir.path(), "rel-1", &|_| Some("t".to_string()), &client, &clock())
             .unwrap();
         assert!(outcome.all_succeeded, "{:?}", outcome.targets);
@@ -964,10 +988,11 @@ mod tests {
         let calls = client.recorded();
         assert!(!calls.is_empty(), "the run must actually reach Cloudflare");
         for call in calls {
+            let project_path = "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/my-site";
+            let routed = call.url.starts_with(project_path)
+                || call.url.starts_with("https://api.cloudflare.com/client/v4/pages/assets");
             assert!(
-                call.url.starts_with(
-                    "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/my-site"
-                ),
+                routed,
                 "the account id and the project are different path segments: {}",
                 call.url
             );

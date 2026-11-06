@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 
 use veloct_core::http::{HttpClient, HttpRequest};
@@ -27,7 +28,7 @@ pub struct PushFile {
     pub relative_path: String,
     /// The file's bytes.
     pub bytes: Vec<u8>,
-    /// The SHA-256 of the bytes, which the Cloudflare direct-upload API needs.
+    /// The SHA-256 of the bytes: the storage adapters dedupe on it.
     pub sha256: String,
 }
 
@@ -355,6 +356,9 @@ pub struct CloudflarePagesAdapter {
     /// A credential HANDLE, resolved to a value by the caller before the adapter runs.
     token: String,
     client: std::sync::Arc<dyn HttpClient>,
+    /// How long to wait between deployment status polls, and how many to make.
+    poll_interval: std::time::Duration,
+    poll_limit: usize,
 }
 
 /// A Cloudflare account id is 32 hexadecimal characters.
@@ -378,6 +382,15 @@ pub fn valid_project_name(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
+/// The Cloudflare API root. Asset upload endpoints live here, NOT under a project path.
+const CLOUDFLARE_API: &str = "https://api.cloudflare.com/client/v4";
+/// Boundary for the multipart deployment request; it must not occur inside any field value.
+const DEPLOYMENT_BOUNDARY: &str = "----VeloctPagesBoundary4f3c9a1d";
+/// Files that configure the deployment instead of being published as assets.
+const CONFIGURATION_FILES: [&str; 2] = ["_headers", "_redirects"];
+/// No Cloudflare request may hang the deployment for longer than this.
+const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 impl CloudflarePagesAdapter {
     pub fn new(
         target: FrozenTarget,
@@ -388,7 +401,17 @@ impl CloudflarePagesAdapter {
             target,
             token: token.into(),
             client,
+            poll_interval: std::time::Duration::from_secs(2),
+            poll_limit: 45,
         }
+    }
+
+    /// Tests drive a fake client and must not sleep between polls.
+    #[cfg(test)]
+    pub(crate) fn fast_polling(mut self) -> Self {
+        self.poll_interval = std::time::Duration::ZERO;
+        self.poll_limit = 45;
+        self
     }
 
     fn fail(&self, sub_target: SubTarget, message: impl Into<String>) -> VeloctError {
@@ -438,26 +461,120 @@ impl CloudflarePagesAdapter {
     /// `/accounts/{account id}/pages/projects/{project name}`, with the two kept apart.
     fn base(&self, sub_target: SubTarget) -> Result<String> {
         Ok(format!(
-            "https://api.cloudflare.com/client/v4/accounts/{}/pages/projects/{}",
+            "{CLOUDFLARE_API}/accounts/{}/pages/projects/{}",
             self.account_id()?,
             self.project_for(sub_target)?
         ))
     }
 
-    /// Which hashes the project already has (`handoff.md` §14.1: one build, two roots).
-    pub fn missing_files<'p>(&self, payload: &'p PushPayload) -> Result<Vec<&'p PushFile>> {
-        let base = self.base(payload.sub_target)?;
-        let body = serde_json::json!({
-            "hashes": payload.files.iter().map(|file| file.sha256.clone()).collect::<Vec<_>>()
-        });
-        let request = HttpRequest::post(format!("{base}/upload/check-missing"))
+    /// The asset key for one file.
+    ///
+    /// Pages identifies an uploaded asset by a short opaque key: its own client hashes
+    /// `base64(bytes) + extension` and keeps 32 hex characters. The key is only an identifier — the
+    /// API never recomputes it — so the same width derived from SHA-256 is stable between the hash
+    /// check, the upload and the manifest without adding a hash dependency.
+    fn asset_key(file: &PushFile) -> String {
+        let extension = file
+            .relative_path
+            .rsplit_once('.')
+            .map(|(_, extension)| extension)
+            .unwrap_or("");
+        let mut material = Vec::with_capacity(file.bytes.len() + extension.len());
+        material.extend_from_slice(&file.bytes);
+        material.extend_from_slice(extension.as_bytes());
+        veloct_core::sha256_hex(&material)[..32].to_string()
+    }
+
+    /// The content type Pages stores with the asset, so a browser gets the right `Content-Type`.
+    fn content_type(path: &str) -> &'static str {
+        let extension = path
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .unwrap_or_default();
+        match extension.as_str() {
+            "html" | "htm" => "text/html",
+            "css" => "text/css",
+            "js" | "mjs" => "text/javascript",
+            "json" | "map" | "webmanifest" => "application/json",
+            "xml" => "application/xml",
+            "txt" => "text/plain",
+            "svg" => "image/svg+xml",
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "avif" => "image/avif",
+            "ico" => "image/x-icon",
+            "woff" => "font/woff",
+            "woff2" => "font/woff2",
+            "ttf" => "font/ttf",
+            "otf" => "font/otf",
+            "pdf" => "application/pdf",
+            "wasm" => "application/wasm",
+            _ => "application/octet-stream",
+        }
+    }
+
+    /// The assets a deployment publishes. `_headers` and `_redirects` are configuration rather than
+    /// content: they travel as form fields, never as assets.
+    fn published_assets(payload: &PushPayload) -> Vec<&PushFile> {
+        payload
+            .files
+            .iter()
+            .filter(|file| !CONFIGURATION_FILES.contains(&file.relative_path.as_str()))
+            .collect()
+    }
+
+    /// A short-lived token that authorizes the asset upload endpoints.
+    fn upload_token(&self, sub_target: SubTarget) -> Result<String> {
+        let request = HttpRequest::get(format!("{}/upload-token", self.base(sub_target)?))
             .bearer(&self.token)
-            .json(body);
+            .timeout(REQUEST_TIMEOUT);
+        let response = self.client.execute(request)?;
+        if !response.is_success() {
+            return Err(self.fail(
+                sub_target,
+                format!(
+                    "Cloudflare 拒绝签发上传令牌（HTTP {}）：{}",
+                    response.status,
+                    response.text()
+                ),
+            ));
+        }
+        let value: serde_json::Value = response
+            .json()
+            .map_err(|_| self.fail(sub_target, "Cloudflare 上传令牌的响应不是 JSON"))?;
+        value
+            .get("result")
+            .and_then(|result| result.get("jwt"))
+            .and_then(|jwt| jwt.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| self.fail(sub_target, "Cloudflare 上传令牌的响应里没有 jwt"))
+    }
+
+    /// Which asset keys the project does not have yet.
+    ///
+    /// The real endpoint lives at `/pages/assets/check-missing`, outside the project path, and is
+    /// authorized by the upload token. Asking the project path is what produced HTTP 405.
+    fn missing_keys(
+        &self,
+        sub_target: SubTarget,
+        jwt: &str,
+        assets: &[&PushFile],
+    ) -> Result<Vec<String>> {
+        if assets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let hashes: Vec<String> = assets.iter().map(|file| Self::asset_key(file)).collect();
+        let request = HttpRequest::post(format!("{CLOUDFLARE_API}/pages/assets/check-missing"))
+            .bearer(jwt)
+            .json(serde_json::json!({ "hashes": hashes }))
+            .timeout(REQUEST_TIMEOUT);
 
         let response = self.client.execute(request)?;
         if !response.is_success() {
             return Err(self.fail(
-                payload.sub_target,
+                sub_target,
                 format!(
                     "Cloudflare rejected the hash check with HTTP {}: {}",
                     response.status,
@@ -466,14 +583,10 @@ impl CloudflarePagesAdapter {
             ));
         }
 
-        // The response lists the hashes that are MISSING, so the files to upload are the ones whose
-        // hash appears in that list. A hash we do not recognise is ignored rather than guessed at.
-        let value: serde_json::Value =
-            response
-                .json()
-                .map_err(|_| self.fail(payload.sub_target, "Cloudflare returned a hash check that is not JSON"))?;
-
-        let missing: Vec<String> = value
+        let value: serde_json::Value = response
+            .json()
+            .map_err(|_| self.fail(sub_target, "Cloudflare returned a hash check that is not JSON"))?;
+        Ok(value
             .get("result")
             .and_then(|result| result.as_array())
             .map(|items| {
@@ -482,22 +595,21 @@ impl CloudflarePagesAdapter {
                     .filter_map(|item| item.as_str().map(str::to_string))
                     .collect()
             })
-            .unwrap_or_default();
-
-        Ok(payload
-            .files
-            .iter()
-            .filter(|file| missing.contains(&file.sha256))
-            .collect())
+            .unwrap_or_default())
     }
 
-    /// Upload one file's bytes.
-    fn upload_file(&self, file: &PushFile, sub_target: SubTarget) -> Result<()> {
-        let base = self.base(sub_target)?;
-        let request = HttpRequest::post(format!("{base}/upload"))
-            .bearer(&self.token)
-            .header("Content-Type", "application/octet-stream")
-            .bytes(file.bytes.clone());
+    /// Upload one asset's bytes as base64, keyed by its asset key.
+    fn upload_asset(&self, sub_target: SubTarget, jwt: &str, file: &PushFile) -> Result<()> {
+        let body = serde_json::json!([{
+            "key": Self::asset_key(file),
+            "value": STANDARD.encode(&file.bytes),
+            "metadata": { "contentType": Self::content_type(&file.relative_path) },
+            "base64": true,
+        }]);
+        let request = HttpRequest::post(format!("{CLOUDFLARE_API}/pages/assets/upload"))
+            .bearer(jwt)
+            .json(body)
+            .timeout(REQUEST_TIMEOUT);
 
         let response = self.client.execute(request)?;
         if response.is_success() {
@@ -514,27 +626,71 @@ impl CloudflarePagesAdapter {
         ))
     }
 
-    /// Create the deployment that references every hash.
-    fn create_deployment(&self, payload: &PushPayload, missing: &[&PushFile]) -> Result<PushOutcome> {
-        let mut manifest: BTreeMap<String, String> = BTreeMap::new();
-        for file in &payload.files {
-            manifest.insert(format!("/{}", file.relative_path), file.sha256.clone());
+    /// The manifest maps each published path to its asset key. `_headers` and `_redirects` are
+    /// excluded, exactly as Cloudflare's own client excludes them.
+    fn manifest(payload: &PushPayload) -> BTreeMap<String, String> {
+        Self::published_assets(payload)
+            .into_iter()
+            .map(|file| (format!("/{}", file.relative_path), Self::asset_key(file)))
+            .collect()
+    }
+
+    /// The deployment request body. The endpoint takes `multipart/form-data`, so the fields are
+    /// hand-encoded rather than sent as JSON.
+    fn deployment_body(payload: &PushPayload, manifest: &str) -> Vec<u8> {
+        fn field(body: &mut Vec<u8>, name: &str, value: &[u8]) {
+            body.extend_from_slice(
+                format!(
+                    "--{DEPLOYMENT_BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(value);
+            body.extend_from_slice(b"\r\n");
         }
 
-        let body = serde_json::json!({
-            "branch": "main",
-            "commit_hash": veloct_core::sha256_hex_str(payload.sub_target.as_str()),
-            "manifest": manifest,
-        });
-        let _ = missing;
+        fn file_field(body: &mut Vec<u8>, name: &str, value: &[u8]) {
+            body.extend_from_slice(
+                format!(
+                    "--{DEPLOYMENT_BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{name}\"\r\nContent-Type: text/plain\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(value);
+            body.extend_from_slice(b"\r\n");
+        }
 
-        let request = HttpRequest::post(format!("{}/deployments", self.base(payload.sub_target)?))
+        let mut body = Vec::new();
+        field(&mut body, "manifest", manifest.as_bytes());
+        field(&mut body, "commit_message", b"Veloct deployment");
+        for file in &payload.files {
+            if CONFIGURATION_FILES.contains(&file.relative_path.as_str()) {
+                file_field(&mut body, &file.relative_path, &file.bytes);
+            }
+        }
+        body.extend_from_slice(format!("--{DEPLOYMENT_BOUNDARY}--\r\n").as_bytes());
+        body
+    }
+
+    /// Start the deployment and return its id together with the URL Pages reported.
+    fn create_deployment(
+        &self,
+        sub_target: SubTarget,
+        body: Vec<u8>,
+    ) -> Result<(String, Option<String>)> {
+        let request = HttpRequest::post(format!("{}/deployments", self.base(sub_target)?))
             .bearer(&self.token)
-            .json(body);
+            .header(
+                "Content-Type",
+                format!("multipart/form-data; boundary={DEPLOYMENT_BOUNDARY}"),
+            )
+            .bytes(body)
+            .timeout(REQUEST_TIMEOUT);
+
         let response = self.client.execute(request)?;
         if !response.is_success() {
             return Err(self.fail(
-                payload.sub_target,
+                sub_target,
                 format!(
                     "Cloudflare rejected the deployment with HTTP {}: {}",
                     response.status,
@@ -543,34 +699,68 @@ impl CloudflarePagesAdapter {
             ));
         }
 
-        let url = response
+        let value: serde_json::Value = response
             .json()
-            .ok()
-            .and_then(|value: serde_json::Value| {
-                value
-                    .get("result")
-                    .and_then(|result| result.get("url"))
-                    .and_then(|url| url.as_str())
-                    .map(str::to_string)
-            })
-            .or_else(|| {
-                Some(format!(
-                    "https://{}.pages.dev",
-                    self.project_for(payload.sub_target).ok()?
-                ))
-            });
+            .map_err(|_| self.fail(sub_target, "Cloudflare 部署响应不是 JSON"))?;
+        let result = value.get("result");
+        let id = result
+            .and_then(|result| result.get("id"))
+            .and_then(|id| id.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| self.fail(sub_target, "Cloudflare 部署响应里没有部署 id"))?;
+        let url = result
+            .and_then(|result| result.get("url"))
+            .and_then(|url| url.as_str())
+            .map(str::to_string);
+        Ok((id, url))
+    }
 
-        Ok(PushOutcome {
-            files: payload.file_count(),
-            message: format!(
-                "deployed {} files to Cloudflare Pages project {}",
-                payload.file_count(),
-                self.project_for(payload.sub_target)
-                    .unwrap_or_else(|_| "?".to_string())
-            ),
-            url,
-            manual: false,
-        })
+    /// Wait for the deployment's final stage. "Accepted" is not "published": the create call only
+    /// queues the work, so a stage that failed or never finished must not be reported as success.
+    fn await_deployment(&self, sub_target: SubTarget, id: &str) -> Result<Option<String>> {
+        for _ in 0..self.poll_limit {
+            std::thread::sleep(self.poll_interval);
+            let request = HttpRequest::get(format!("{}/deployments/{id}", self.base(sub_target)?))
+                .bearer(&self.token)
+                .timeout(REQUEST_TIMEOUT);
+            let Ok(response) = self.client.execute(request) else {
+                continue;
+            };
+            if !response.is_success() {
+                continue;
+            }
+            let Ok(value) = response.json::<serde_json::Value>() else {
+                continue;
+            };
+            let Some(result) = value.get("result") else {
+                continue;
+            };
+            let stage = result.get("latest_stage");
+            let name = stage
+                .and_then(|stage| stage.get("name"))
+                .and_then(|name| name.as_str())
+                .unwrap_or_default();
+            let status = stage
+                .and_then(|stage| stage.get("status"))
+                .and_then(|status| status.as_str())
+                .unwrap_or_default();
+            if status == "failure" {
+                return Err(self.fail(
+                    sub_target,
+                    "Cloudflare 报告这次部署失败，请到控制台查看日志。",
+                ));
+            }
+            if name == "deploy" && status == "success" {
+                return Ok(result
+                    .get("url")
+                    .and_then(|url| url.as_str())
+                    .map(str::to_string));
+            }
+        }
+        Err(self.fail(
+            sub_target,
+            "Cloudflare 部署在等待时间内没有完成，请到控制台确认结果。",
+        ))
     }
 }
 
@@ -588,13 +778,40 @@ impl DeployAdapter for CloudflarePagesAdapter {
     }
 
     fn push(&self, payload: &PushPayload) -> Result<PushOutcome> {
-        let missing = self.missing_files(payload)?;
-        // Only the missing hashes are uploaded, so re-publishing a mostly-unchanged site sends almost
-        // nothing.
-        for file in &missing {
-            self.upload_file(file, payload.sub_target)?;
+        let sub_target = payload.sub_target;
+        // Both path segments are resolved before the first request: a bad target must not half-push.
+        let project = self.project_for(sub_target)?;
+        self.base(sub_target)?;
+
+        let jwt = self.upload_token(sub_target)?;
+        let assets = Self::published_assets(payload);
+        let missing = self.missing_keys(sub_target, &jwt, &assets)?;
+        // Only assets the project does not have yet are uploaded, so re-publishing a mostly
+        // unchanged site sends almost nothing.
+        for file in &assets {
+            if missing.contains(&Self::asset_key(file)) {
+                self.upload_asset(sub_target, &jwt, file)?;
+            }
         }
-        self.create_deployment(payload, &missing)
+
+        let manifest = serde_json::to_string(&Self::manifest(payload))
+            .map_err(|error| self.fail(sub_target, format!("无法序列化部署清单：{error}")))?;
+        let body = Self::deployment_body(payload, &manifest);
+        let (id, url) = self.create_deployment(sub_target, body)?;
+        let url = self
+            .await_deployment(sub_target, &id)?
+            .or(url)
+            .or_else(|| Some(format!("https://{project}.pages.dev")));
+
+        Ok(PushOutcome {
+            files: payload.file_count(),
+            message: format!(
+                "deployed {} files to Cloudflare Pages project {project}",
+                payload.file_count()
+            ),
+            url,
+            manual: false,
+        })
     }
 
     fn test_connection(&self) -> Result<String> {
@@ -893,9 +1110,39 @@ mod tests {
         assert!(edgeone.capabilities().verified, "official Makers SDK protocol verified");
     }
 
+    use veloct_core::http::{HttpBody, HttpMethod};
+
+    const ACCOUNT_ID: &str = "0123456789abcdef0123456789abcdef";
+    const PROJECT_BASE: &str =
+        "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects";
+    const ASSET_BASE: &str = "https://api.cloudflare.com/client/v4/pages/assets";
+    const DEPLOYMENT_CREATED: &str = r#"{"result":{"id":"dep-1","url":"https://my-site.pages.dev","latest_stage":{"name":"deploy","status":"success"}}}"#;
+    const DEPLOYMENT_POLLED: &str = r#"{"result":{"url":"https://my-site.pages.dev","latest_stage":{"name":"deploy","status":"success"}}}"#;
+
+    /// The two responses every Cloudflare push needs before it can reach the deployment.
+    fn cloudflare_intro() -> FakeHttpClient {
+        FakeHttpClient::new()
+            .on_method_and_url(
+                HttpMethod::Get,
+                "/upload-token",
+                200,
+                r#"{"result":{"jwt":"upload-jwt"}}"#,
+            )
+            .on_method_and_url(HttpMethod::Get, "/deployments/", 200, DEPLOYMENT_POLLED)
+    }
+
+    fn cloudflare_adapter(client: &FakeHttpClient) -> CloudflarePagesAdapter {
+        CloudflarePagesAdapter::new(
+            frozen(TargetKind::CloudflarePages, "my-site"),
+            "token",
+            std::sync::Arc::new(client.clone()),
+        )
+        .fast_polling()
+    }
+
     #[test]
     fn the_cloudflare_adapter_only_uploads_the_missing_hashes() {
-        // The documented sequence sends the hashes first, which is what makes a re-publish of a
+        // The documented sequence sends the asset keys first, which is what makes a re-publish of a
         // mostly-unchanged site cheap.
         let dir = TempDir::new().unwrap();
         write_root(
@@ -903,21 +1150,44 @@ mod tests {
             &[("index.html", "<html>"), ("assets/app.js", "// app")],
         );
         let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
-        let known = payload.files[0].sha256.clone();
+        let known = CloudflarePagesAdapter::asset_key(&payload.files[0]);
 
-        let client = FakeHttpClient::new()
-            .on_url_contains("/upload/check-missing", 200, format!(r#"{{"result":["{known}"]}}"#))
-            .on_url_contains("/deployments", 200, r#"{"result":{"url":"https://x.pages.dev"}}"#);
+        let client = cloudflare_intro()
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                format!(r#"{{"result":["{known}"]}}"#),
+            )
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/upload",
+                200,
+                r#"{"success":true}"#,
+            )
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/deployments",
+                200,
+                DEPLOYMENT_CREATED,
+            );
 
-        let adapter = CloudflarePagesAdapter::new(
-            frozen(TargetKind::CloudflarePages, "my-site"),
-            "token",
-            std::sync::Arc::new(client.clone()),
-        );
+        let outcome = cloudflare_adapter(&client).push(&payload).unwrap();
+        assert_eq!(outcome.files, 2, "the whole site is reported, not just the upload");
+        assert_eq!(outcome.url.as_deref(), Some("https://my-site.pages.dev"));
 
-        let missing = adapter.missing_files(&payload).unwrap();
-        assert_eq!(missing.len(), 1, "only the hash Cloudflare does not have");
-        assert_eq!(missing[0].sha256, known);
+        let uploads: Vec<_> = client
+            .recorded()
+            .into_iter()
+            .filter(|request| request.url == format!("{ASSET_BASE}/upload"))
+            .collect();
+        assert_eq!(uploads.len(), 1, "only the asset Cloudflare does not have");
+        match &uploads[0].body {
+            HttpBody::Json(value) => {
+                assert_eq!(value[0]["key"].as_str(), Some(known.as_str()));
+            }
+            other => panic!("the upload must be JSON, got {other:?}"),
+        }
     }
 
     #[test]
@@ -925,56 +1195,90 @@ mod tests {
         let dir = TempDir::new().unwrap();
         write_root(dir.path(), &[("index.html", "<html>")]);
         let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
-        let hash = payload.files[0].sha256.clone();
+        let key = CloudflarePagesAdapter::asset_key(&payload.files[0]);
 
-        let client = FakeHttpClient::new()
-            .on_url_contains("/upload/check-missing", 200, format!(r#"{{"result":["{hash}"]}}"#))
-            .on_url_contains("/upload", 200, "{}")
-            .on_url_contains("/deployments", 200, r#"{"result":{"url":"https://my-site.pages.dev"}}"#);
+        let client = cloudflare_intro()
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                format!(r#"{{"result":["{key}"]}}"#),
+            )
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/upload",
+                200,
+                r#"{"success":true}"#,
+            )
+            .on_method_and_url(HttpMethod::Post, "/deployments", 200, DEPLOYMENT_CREATED);
 
-        let adapter = CloudflarePagesAdapter::new(
-            frozen(TargetKind::CloudflarePages, "my-site"),
-            "token",
-            std::sync::Arc::new(client.clone()),
-        );
-
-        let outcome = adapter.push(&payload).unwrap();
+        let outcome = cloudflare_adapter(&client).push(&payload).unwrap();
         assert!(!outcome.manual);
         assert_eq!(outcome.files, 1);
         assert_eq!(outcome.url.as_deref(), Some("https://my-site.pages.dev"));
 
-        let requests = client.recorded();
-        let urls: Vec<&str> = requests.iter().map(|r| r.url.as_str()).collect();
-        assert!(urls.iter().any(|u| u.ends_with("/upload/check-missing")), "{urls:?}");
-        assert!(urls.iter().any(|u| u.ends_with("/upload")), "{urls:?}");
-        assert!(urls.iter().any(|u| u.ends_with("/deployments")), "{urls:?}");
+        let urls: Vec<String> = client
+            .recorded()
+            .into_iter()
+            .map(|request| request.url)
+            .collect();
+        assert_eq!(
+            urls,
+            vec![
+                format!("{PROJECT_BASE}/my-site/upload-token"),
+                format!("{ASSET_BASE}/check-missing"),
+                format!("{ASSET_BASE}/upload"),
+                format!("{PROJECT_BASE}/my-site/deployments"),
+                format!("{PROJECT_BASE}/my-site/deployments/dep-1"),
+            ],
+            "the documented order: token, hash check, upload, deploy, status"
+        );
     }
 
     #[test]
-    fn the_cloudflare_adapter_sends_its_credential_as_a_bearer_token() {
+    fn the_cloudflare_adapter_sends_the_api_token_and_the_upload_token_to_their_own_endpoints() {
         let dir = TempDir::new().unwrap();
         write_root(dir.path(), &[("index.html", "<html>")]);
         let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
+        let key = CloudflarePagesAdapter::asset_key(&payload.files[0]);
 
-        let client = FakeHttpClient::new()
-            .on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#)
-            .on_url_contains("/deployments", 200, "{}");
+        let client = cloudflare_intro()
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                format!(r#"{{"result":["{key}"]}}"#),
+            )
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/upload",
+                200,
+                r#"{"success":true}"#,
+            )
+            .on_method_and_url(HttpMethod::Post, "/deployments", 200, DEPLOYMENT_CREATED);
 
-        let adapter = CloudflarePagesAdapter::new(
-            frozen(TargetKind::CloudflarePages, "my-site"),
-            "secret-token",
-            std::sync::Arc::new(client.clone()),
-        );
-        adapter.push(&payload).unwrap();
+        cloudflare_adapter(&client).push(&payload).unwrap();
 
         for request in client.recorded() {
-            assert!(
-                request
-                    .headers
-                    .iter()
-                    .any(|(name, value)| name == "Authorization" && value == "Bearer secret-token"),
-                "every Cloudflare call must carry the token"
-            );
+            let authorization = request
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("Authorization"))
+                .map(|(_, value)| value.clone())
+                .unwrap_or_default();
+            if request.url.starts_with(ASSET_BASE) {
+                assert_eq!(
+                    authorization, "Bearer upload-jwt",
+                    "asset calls use the short-lived upload token: {}",
+                    request.url
+                );
+            } else {
+                assert_eq!(
+                    authorization, "Bearer token",
+                    "account calls use the saved credential: {}",
+                    request.url
+                );
+            }
         }
     }
 
@@ -984,18 +1288,13 @@ mod tests {
         write_root(dir.path(), &[("index.html", "<html>")]);
         let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
 
-        let client = FakeHttpClient::new().on_url_contains(
-            "/upload/check-missing",
+        let client = cloudflare_intro().on_method_and_url(
+            HttpMethod::Post,
+            "/pages/assets/check-missing",
             403,
             "the token lacks Pages:Edit",
         );
-        let adapter = CloudflarePagesAdapter::new(
-            frozen(TargetKind::CloudflarePages, "my-site"),
-            "token",
-            std::sync::Arc::new(client.clone()),
-        );
-
-        let error = adapter.push(&payload).unwrap_err();
+        let error = cloudflare_adapter(&client).push(&payload).unwrap_err();
         assert!(error.to_string().contains("403"), "{error}");
         assert!(error.to_string().contains("Pages:Edit"), "{error}");
     }
@@ -1005,69 +1304,133 @@ mod tests {
         let dir = TempDir::new().unwrap();
         write_root(dir.path(), &[("index.html", "<html>")]);
         let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
-        let hash = payload.files[0].sha256.clone();
+        let key = CloudflarePagesAdapter::asset_key(&payload.files[0]);
 
-        let client = FakeHttpClient::new()
-            .on_url_contains("/upload/check-missing", 200, format!(r#"{{"result":["{hash}"]}}"#))
-            .on_url_contains("/upload", 500, "internal error");
+        let client = cloudflare_intro()
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                format!(r#"{{"result":["{key}"]}}"#),
+            )
+            .on_method_and_url(HttpMethod::Post, "/pages/assets/upload", 500, "internal error");
 
-        let adapter = CloudflarePagesAdapter::new(
-            frozen(TargetKind::CloudflarePages, "my-site"),
-            "token",
-            std::sync::Arc::new(client.clone()),
-        );
-        let error = adapter.push(&payload).unwrap_err();
+        let error = cloudflare_adapter(&client).push(&payload).unwrap_err();
         assert!(error.to_string().contains("500"), "{error}");
         assert!(error.to_string().contains("index.html"), "{error}");
     }
 
     #[test]
-    fn the_cloudflare_adapter_does_not_upload_when_every_hash_is_known() {
+    fn the_cloudflare_adapter_does_not_upload_when_every_key_is_known() {
         let dir = TempDir::new().unwrap();
         write_root(dir.path(), &[("index.html", "<html>")]);
         let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
 
-        let client = FakeHttpClient::new()
-            .on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#)
-            .on_url_contains("/deployments", 200, "{}");
-
-        let adapter = CloudflarePagesAdapter::new(
-            frozen(TargetKind::CloudflarePages, "my-site"),
-            "token",
-            std::sync::Arc::new(client.clone()),
-        );
-        adapter.push(&payload).unwrap();
+        let client = cloudflare_intro()
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                r#"{"result":[]}"#,
+            )
+            .on_method_and_url(HttpMethod::Post, "/deployments", 200, DEPLOYMENT_CREATED);
+        cloudflare_adapter(&client).push(&payload).unwrap();
 
         let uploads = client
             .recorded()
             .iter()
-            .filter(|request| request.url.ends_with("/upload"))
+            .filter(|request| request.url == format!("{ASSET_BASE}/upload"))
             .count();
         assert_eq!(uploads, 0, "nothing needed uploading");
     }
 
     #[test]
+    fn a_failed_deployment_stage_is_reported_as_a_failure() {
+        let dir = TempDir::new().unwrap();
+        write_root(dir.path(), &[("index.html", "<html>")]);
+        let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
+
+        let client = FakeHttpClient::new()
+            .on_method_and_url(
+                HttpMethod::Get,
+                "/upload-token",
+                200,
+                r#"{"result":{"jwt":"upload-jwt"}}"#,
+            )
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                r#"{"result":[]}"#,
+            )
+            .on_method_and_url(HttpMethod::Post, "/deployments", 200, DEPLOYMENT_CREATED)
+            .on_method_and_url(
+                HttpMethod::Get,
+                "/deployments/",
+                200,
+                r#"{"result":{"latest_stage":{"name":"deploy","status":"failure"}}}"#,
+            );
+
+        let error = cloudflare_adapter(&client).push(&payload).unwrap_err();
+        assert!(error.to_string().contains("失败"), "{error}");
+    }
+
+    #[test]
+    fn a_deployment_that_never_finishes_is_not_reported_as_success() {
+        let dir = TempDir::new().unwrap();
+        write_root(dir.path(), &[("index.html", "<html>")]);
+        let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
+
+        let client = FakeHttpClient::new()
+            .on_method_and_url(
+                HttpMethod::Get,
+                "/upload-token",
+                200,
+                r#"{"result":{"jwt":"upload-jwt"}}"#,
+            )
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                r#"{"result":[]}"#,
+            )
+            .on_method_and_url(HttpMethod::Post, "/deployments", 200, DEPLOYMENT_CREATED)
+            .on_method_and_url(
+                HttpMethod::Get,
+                "/deployments/",
+                200,
+                r#"{"result":{"latest_stage":{"name":"queued","status":"idle"}}}"#,
+            );
+
+        let error = cloudflare_adapter(&client).push(&payload).unwrap_err();
+        assert!(error.to_string().contains("没有完成"), "{error}");
+    }
+
+    #[test]
     fn a_connection_test_reports_success_and_uses_the_project_endpoint() {
-        let client = FakeHttpClient::new().on_url_contains("/pages/projects", 200, "{}");
-        let adapter = CloudflarePagesAdapter::new(
-            frozen(TargetKind::CloudflarePages, "my-site"),
-            "token",
-            std::sync::Arc::new(client.clone()),
+        let client = FakeHttpClient::new().on_method_and_url(
+            HttpMethod::Get,
+            "/pages/projects",
+            200,
+            "{}",
         );
-        let message = adapter.test_connection().unwrap();
+        let message = cloudflare_adapter(&client).test_connection().unwrap();
         assert!(message.contains("my-site"), "{message}");
+        let requests = client.recorded();
+        assert_eq!(requests.len(), 1, "a connection test only reads");
+        assert_eq!(requests[0].url, format!("{PROJECT_BASE}/my-site"));
     }
 
     #[test]
     fn a_connection_test_reports_the_failure_reason() {
         // handoff.md section 14.13: the UI shows the failure reason.
-        let client = FakeHttpClient::new().on_url_contains("/pages/projects", 404, "project not found");
-        let adapter = CloudflarePagesAdapter::new(
-            frozen(TargetKind::CloudflarePages, "my-site"),
-            "token",
-            std::sync::Arc::new(client.clone()),
+        let client = FakeHttpClient::new().on_method_and_url(
+            HttpMethod::Get,
+            "/pages/projects",
+            404,
+            "project not found",
         );
-        let error = adapter.test_connection().unwrap_err();
+        let error = cloudflare_adapter(&client).test_connection().unwrap_err();
         assert!(error.to_string().contains("project not found"), "{error}");
     }
 
@@ -1078,26 +1441,34 @@ mod tests {
         let dir = TempDir::new().unwrap();
         write_root(dir.path(), &[("index.html", "<html>")]);
         let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
-        let client = FakeHttpClient::new()
-            .on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#)
-            .on_url_contains("/deployments", 200, "{}");
-
-        let adapter = CloudflarePagesAdapter::new(
-            frozen(TargetKind::CloudflarePages, "my-site"),
-            "token",
-            std::sync::Arc::new(client.clone()),
-        );
-        adapter.push(&payload).unwrap();
+        let client = cloudflare_intro()
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                r#"{"result":[]}"#,
+            )
+            .on_method_and_url(HttpMethod::Post, "/deployments", 200, DEPLOYMENT_CREATED);
+        cloudflare_adapter(&client).push(&payload).unwrap();
 
         for request in client.recorded() {
+            let expected = if request.url.starts_with(ASSET_BASE) {
+                ASSET_BASE
+            } else {
+                PROJECT_BASE
+            };
             assert!(
-                request.url.starts_with(
-                    "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/my-site"
-                ),
+                request.url.starts_with(expected),
                 "unexpected Cloudflare URL: {}",
                 request.url
             );
+            assert!(
+                !request.url.contains(&format!("accounts/{}/pages/projects/{}", "my-site", "my-site")),
+                "the project must never be used as the account: {}",
+                request.url
+            );
         }
+        assert!(PROJECT_BASE.contains(ACCOUNT_ID));
     }
 
     #[test]
@@ -1105,21 +1476,29 @@ mod tests {
         let dir = TempDir::new().unwrap();
         write_root(dir.path(), &[("index.html", "<html>")]);
         let payload = PushPayload::read(SubTarget::Works, dir.path()).unwrap();
-        let client = FakeHttpClient::new()
-            .on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#)
-            .on_url_contains("/deployments", 200, "{}");
+        let client = cloudflare_intro()
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                r#"{"result":[]}"#,
+            )
+            .on_method_and_url(HttpMethod::Post, "/deployments", 200, DEPLOYMENT_CREATED);
 
         let adapter = CloudflarePagesAdapter::new(
             frozen_with_works("my-site", "my-works"),
             "token",
             std::sync::Arc::new(client.clone()),
-        );
+        )
+        .fast_polling();
         adapter.push(&payload).unwrap();
 
         for request in client.recorded() {
+            if request.url.starts_with(ASSET_BASE) {
+                continue;
+            }
             assert!(
-                request.url.ends_with("/pages/projects/my-works/upload/check-missing")
-                    || request.url.ends_with("/pages/projects/my-works/deployments"),
+                request.url.contains("/pages/projects/my-works"),
                 "works must never be published over the main project: {}",
                 request.url
             );
@@ -1127,11 +1506,75 @@ mod tests {
     }
 
     #[test]
+    fn the_deployment_is_multipart_and_keeps_configuration_out_of_the_manifest() {
+        let dir = TempDir::new().unwrap();
+        write_root(
+            dir.path(),
+            &[("index.html", "<html>"), ("_headers", "/*\n  X-Frame-Options: DENY\n")],
+        );
+        let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
+        let client = cloudflare_intro()
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                r#"{"result":[]}"#,
+            )
+            .on_method_and_url(HttpMethod::Post, "/deployments", 200, DEPLOYMENT_CREATED);
+        cloudflare_adapter(&client).push(&payload).unwrap();
+
+        let request = client
+            .recorded()
+            .into_iter()
+            .find(|request| request.url.ends_with("/deployments"))
+            .expect("the deployment request");
+        assert!(
+            request.headers.iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("Content-Type")
+                    && value.starts_with("multipart/form-data; boundary=")
+            }),
+            "the deployment endpoint takes form data"
+        );
+        let HttpBody::Bytes(body) = &request.body else {
+            panic!("the deployment body must be raw bytes, got {:?}", request.body);
+        };
+        let text = String::from_utf8_lossy(body);
+        assert!(text.contains("name=\"manifest\""), "{text}");
+        assert!(text.contains("name=\"_headers\"; filename=\"_headers\""), "{text}");
+        assert!(text.contains("X-Frame-Options: DENY"), "the file body travels with it");
+        let manifest = text
+            .split("name=\"manifest\"")
+            .nth(1)
+            .and_then(|rest| rest.split("\r\n\r\n").nth(1))
+            .and_then(|rest| rest.split("\r\n--").next())
+            .expect("the manifest field");
+        assert!(manifest.contains("/index.html"), "{manifest}");
+        assert!(!manifest.contains("/_headers"), "configuration is not an asset: {manifest}");
+    }
+
+    #[test]
+    fn the_asset_key_is_short_stable_and_distinguishes_extensions() {
+        let html = PushFile::new("index.html", b"<html>".to_vec());
+        let same = PushFile::new("index.html", b"<html>".to_vec());
+        let as_text = PushFile::new("index.txt", b"<html>".to_vec());
+        let key = CloudflarePagesAdapter::asset_key(&html);
+        assert_eq!(key.len(), 32, "Pages stores 32 hex characters per asset");
+        assert!(key.bytes().all(|byte| byte.is_ascii_hexdigit()), "{key}");
+        assert_eq!(key, CloudflarePagesAdapter::asset_key(&same));
+        assert_ne!(
+            key,
+            CloudflarePagesAdapter::asset_key(&as_text),
+            "the extension is part of the key, as it is for Cloudflare's own client"
+        );
+    }
+
+    #[test]
     fn a_cloudflare_target_without_an_account_id_fails_before_any_request() {
         let dir = TempDir::new().unwrap();
         write_root(dir.path(), &[("index.html", "<html>")]);
         let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
-        let client = FakeHttpClient::new().on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#);
+        let client = FakeHttpClient::new()
+            .on_method_and_url(HttpMethod::Post, "/pages/assets/check-missing", 200, r#"{"result":[]}"#);
 
         let mut config = TargetConfig::new("t", TargetKind::CloudflarePages);
         // The legacy shape: a project name and no account id. It must not be reused as the account.
@@ -1152,7 +1595,8 @@ mod tests {
         let dir = TempDir::new().unwrap();
         write_root(dir.path(), &[("index.html", "<html>")]);
         let payload = PushPayload::read(SubTarget::Works, dir.path()).unwrap();
-        let client = FakeHttpClient::new().on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#);
+        let client = FakeHttpClient::new()
+            .on_method_and_url(HttpMethod::Post, "/pages/assets/check-missing", 200, r#"{"result":[]}"#);
 
         let adapter = CloudflarePagesAdapter::new(
             frozen(TargetKind::CloudflarePages, "my-site"),

@@ -2,7 +2,15 @@
 
 > 面向测试者和下一位 AI。这里记录当前工作树中最近完成的用户可见调整；不是产品契约，也不替代 `docs/spec/02-test-matrix.md`。
 >
-> 最新为 Cloudflare 自动部署 404 修复的源码实现与回归。已发布 1.0.1 安装包未更新；此前各轮的测试包、哈希与失败仅为历史，不等于开发版验收。
+> 最新为 Cloudflare 自动部署按官方直传协议重写（承接 404 与 405 两次实机失败）。已发布 1.0.1 安装包未更新；此前各轮的测试包、哈希与失败仅为历史，不等于开发版验收。
+
+## Cloudflare 自动部署：按官方直传协议重写（2026-11-06，源码开发版）
+
+- 实机第二次失败为 `HTTP 405 {"code":1001,"error":"method_not_allowed"}`。原因是适配器把 Pages 直传想当然实现成「项目路径下的 `/upload/check-missing`」，而 Cloudflare 的资产接口在 `/pages/assets/*` 根路径，且需要单独的短时上传令牌；部署接口则要求 `multipart/form-data` 而不是 JSON。
+- 现在 [Cloudflare 适配器](<crates/veloct-deploy/src/adapter.rs>) 按官方客户端（`wrangler` 的 `pages deploy`）的顺序执行：`GET /accounts/{账号}/pages/projects/{项目}/upload-token` 取 `jwt` → `POST /pages/assets/check-missing` 问缺哪些资产 → `POST /pages/assets/upload` 只传缺失项（`{key, value: base64, metadata.contentType, base64:true}`）→ `POST …/deployments` 以 multipart 提交 `manifest`、`commit_message` 与 `_headers`/`_redirects` 文件字段 → 轮询 `GET …/deployments/{id}` 直到 `latest_stage` 为 `deploy/success`。
+- 关键细节：`_headers`、`_redirects` 属于部署配置，按官方行为**不进入 manifest**、也不作为资产上传，而是作为文件字段随部署提交；资产键取 32 位十六进制（官方用 BLAKE3 取 32 位，本项目从既有 SHA-256 派生同长度键，接口不重算该键，因此只需在查重、上传与 manifest 之间保持一致）；`accepted` 不等于已发布，阶段失败或超时都会如实报错而不是报告成功。
+- 回归：`cargo test -p veloct-deploy` 125 通过（新增 15 项：请求顺序、令牌分用、缺账号/缺作品项目在发请求前失败、multipart 形状、`_headers` 不进 manifest、阶段失败与超时不报成功、资产键稳定）；`-p veloct-app` 207 通过（1 ignored，含驱动真实适配器工厂的端到端 fixture）；两 crate 严格 clippy（`-D warnings`）通过；`npm.cmd run test:ui` 278 通过（22 文件）；`npm.cmd run build:ui` 通过；[部署面板浏览器回归](<scripts/verify-edgeone-deploy.mjs>) 在 1440/1024 两个宽度通过，无页面错误。
+- 边界：全部为单元测试与 fixture 浏览器回归，**仍未对真实 Cloudflare 账号跑通端到端上传**。本地测试安装包 `target/test-installers/Veloct_1.0.1-cf-protocol-20261106.exe`（29,944,264 字节，SHA-256 `25B6954842A42FC8A5B6252924E4197FD482940380F6660BEA28B0C0C0674132`，本机自签 Valid，未安装、未发布）；正式 1.0.1 安装包保持原样。真实账号验证仍需业主用有效账号自行点击部署确认。
 
 ## Cloudflare 自动部署修复：账号 ID 与项目名拆开（2026-11-06，源码开发版）
 
