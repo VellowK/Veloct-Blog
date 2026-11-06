@@ -14,7 +14,7 @@ Veloct 面向个人站长：在本地管理 Markdown、知识库与作品，预�
 - **附件与图片**：本地附件池、明确确认后入池、引用追踪及多存储目标；支持 S3 兼容存储等可配置服务。
 - **作品与链接知识库**：导入独立静态作品；语雀 / 飞书知识库仅关联目录和原始链接，不复制私有正文。
 - **真实网站预览**：桌面预览与正式构建共用 Astro 模板，不使用另一套近似渲染器。
-- **发布与部署分离**：发布冻结构建输入；只有明确点击部署才上传。支持 EdgeOne 直接上传，1Panel 为手动导出流程。
+- **发布与部署分离**：发布冻结构建输入；只有明确点击部署才上传。支持 EdgeOne 直接上传，1Panel 为手动导出流程；当前源码开发版新增 GitHub Pages 主站自动部署（尚未包含在 1.0.1 安装包中）。
 - **备份与恢复**：本地及可配置云备份，恢复先生成计划，再确认执行；凭据保留在操作系统凭据库。
 - **统一暗色后台**：暖炭灰层级、统一标题、卡片和表单，以及可查看完整详情的操作通知。
 
@@ -152,7 +152,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -NoSign
 - [架构](<docs/spec/00-architecture.md>) / [数据模型](<docs/spec/01-data-model.md>) / [测试矩阵](<docs/spec/02-test-matrix.md>)：实现约束与验证记录。
 - [开发交接](<NEXT_AI.md>) / [当前产品规则](<PROCESSING.md>) / [产品契约](<handoff.md>)：维护工作入口；历史条款以明确的后续需求修订为准。
 - [部署到 Cloudflare Pages](<docs/guides/cloudflare-pages.md>)：从点击发布到绑定域名的完整步骤，含拖拽上传、wrangler 命令与常见故障。
-- [部署到 GitHub Pages](<docs/guides/github-pages.md>)：创建网站仓库、上传静态产物、设置 `.nojekyll` 与开启 Pages。当前 1.0.1 主站输出在 `<网站项目目录>/site/dist/site`，不是根目录的 `dist`。
+- [部署到 GitHub Pages](<docs/guides/github-pages.md>)：源码开发版的自动部署配置、最小 Token 权限与安全限制；也保留 1.0.1 的手动上传步骤。主站输出在 `<网站项目目录>/site/dist/site`，不是根目录的 `dist`。
 
 ## 许可证
 

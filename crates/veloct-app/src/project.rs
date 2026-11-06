@@ -391,6 +391,7 @@ const TEMPLATE_BASELINE_HASHES: &[(&str, &str)] = &[
     ("site/src/components/LazyImage.astro", "cf6700c00fd71f8f5d66f283b50f84b40f99c7e4d3f2cfcb06c268cc3a7680ce"),
     ("site/src/pages/docs/[...path].astro", "e27caed9f8c36d48c9b4866a26993611d80b537713226a73b8120cfccb68ddbe"),
     ("site/src/components/LeftSidebar.astro", "db163433478ee6ae2f8c11d647b98057fc9d053db0656a18197a04e2c3a110f5"),
+    ("site/src/components/LeftSidebar.astro", "91ef84ca2270bf8d640afdb18c096d2116171e2e9a0b8ae3bd9d602fc8c396be"),
 ];
 
 fn known_template(path: &Path, text: &str, baseline: &str) -> bool {

@@ -37,8 +37,8 @@ test('default/empty homepage title and author name follow the blog name in their
   assert.match(hero, /const title = hero\.title \|\| site\.name/);
   assert.match(hero, /const avatar = site\.author\?\.avatar/);
   const sidebar = readFileSync(new URL('../site/src/components/LeftSidebar.astro', import.meta.url), 'utf8');
-  assert.match(sidebar, /entry\.id/);
-  assert.match(sidebar, /entry\.url \? \(/);
+  // Contact details live on the homepage now; the sidebar keeps only the personal card and navigation.
+  assert.doesNotMatch(sidebar, /entry\.id|entry\.url|site\.social/);
 });
 
 test('SEO injection canonical DTO key wins and old camelCase config still reads', () => {

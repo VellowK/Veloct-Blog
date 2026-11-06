@@ -352,72 +352,126 @@ impl DeployAdapter for MemoryAdapter {
 /// itself an `HttpClient`, so sharing costs nothing at the call site.
 pub struct CloudflarePagesAdapter {
     target: FrozenTarget,
-    account_id: String,
     /// A credential HANDLE, resolved to a value by the caller before the adapter runs.
     token: String,
     client: std::sync::Arc<dyn HttpClient>,
 }
 
+/// A Cloudflare account id is 32 hexadecimal characters.
+///
+/// The account and the project are two DIFFERENT path segments of the Pages API, so a target that
+/// carries one string for both cannot address a project at all. Accepting the account id here and
+/// the project name separately is what makes the request URL correct.
+pub fn valid_account_id(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// A Cloudflare Pages project name: letters, digits and hyphens, not at either end.
+pub fn valid_project_name(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (1..=58).contains(&bytes.len())
+        && !bytes[0].is_ascii_whitespace()
+        && value.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && value.ends_with(|c: char| c.is_ascii_alphanumeric())
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 impl CloudflarePagesAdapter {
     pub fn new(
         target: FrozenTarget,
-        account_id: impl Into<String>,
         token: impl Into<String>,
         client: std::sync::Arc<dyn HttpClient>,
     ) -> Self {
         Self {
             target,
-            account_id: account_id.into(),
             token: token.into(),
             client,
         }
     }
 
-    fn base(&self) -> String {
-        format!(
-            "https://api.cloudflare.com/client/v4/accounts/{}/pages/projects/{}",
-            self.account_id,
-            self.target.project.as_deref().unwrap_or_default()
-        )
+    fn fail(&self, sub_target: SubTarget, message: impl Into<String>) -> VeloctError {
+        VeloctError::Deploy {
+            target: self.target.id.clone(),
+            sub_target: sub_target.as_str().to_string(),
+            message: message.into(),
+        }
+    }
+
+    /// The account segment of the Pages API path.
+    fn account_id(&self) -> Result<&str> {
+        let account = self.target.account_id.as_deref().unwrap_or_default().trim();
+        if !valid_account_id(account) {
+            return Err(self.fail(
+                SubTarget::Main,
+                "Cloudflare 需要 32 位十六进制的账号 ID（控制台右侧 API 区域可复制）。它和项目名是两个不同的值，不能互相代替。",
+            ));
+        }
+        Ok(account)
     }
 
     /// The project name for a sub-target.
     ///
     /// The works root may live in its own project, which is what makes it a genuinely different
-    /// origin (`handoff.md` §10.4).
-    fn project_or_works(&self) -> String {
-        self.target.project.clone().unwrap_or_default()
+    /// origin (`handoff.md` §10.4). It must never fall back to the main project: that would publish
+    /// the works bodies over the main site.
+    fn project_for(&self, sub_target: SubTarget) -> Result<String> {
+        let name = match sub_target {
+            SubTarget::Main => self.target.project.clone(),
+            SubTarget::Works => self.target.works_project.clone(),
+        };
+        match name {
+            Some(name) if valid_project_name(name.trim()) => Ok(name.trim().to_string()),
+            Some(_) => Err(self.fail(
+                sub_target,
+                "Cloudflare 项目名称只能包含字母、数字和连字符，且不能以连字符开头或结尾。",
+            )),
+            None if sub_target == SubTarget::Works => Err(self.fail(
+                sub_target,
+                "没有配置 Cloudflare 作品站项目，作品子目标已跳过。",
+            )),
+            None => Err(self.fail(sub_target, "没有配置 Cloudflare 主站项目名称。")),
+        }
+    }
+
+    /// `/accounts/{account id}/pages/projects/{project name}`, with the two kept apart.
+    fn base(&self, sub_target: SubTarget) -> Result<String> {
+        Ok(format!(
+            "https://api.cloudflare.com/client/v4/accounts/{}/pages/projects/{}",
+            self.account_id()?,
+            self.project_for(sub_target)?
+        ))
     }
 
     /// Which hashes the project already has (`handoff.md` §14.1: one build, two roots).
     pub fn missing_files<'p>(&self, payload: &'p PushPayload) -> Result<Vec<&'p PushFile>> {
+        let base = self.base(payload.sub_target)?;
         let body = serde_json::json!({
             "hashes": payload.files.iter().map(|file| file.sha256.clone()).collect::<Vec<_>>()
         });
-        let request = HttpRequest::post(format!("{}/upload/check-missing", self.base()))
+        let request = HttpRequest::post(format!("{base}/upload/check-missing"))
             .bearer(&self.token)
             .json(body);
 
         let response = self.client.execute(request)?;
         if !response.is_success() {
-            return Err(VeloctError::Deploy {
-                target: self.target.id.clone(),
-                sub_target: payload.sub_target.as_str().to_string(),
-                message: format!(
+            return Err(self.fail(
+                payload.sub_target,
+                format!(
                     "Cloudflare rejected the hash check with HTTP {}: {}",
                     response.status,
                     response.text()
                 ),
-            });
+            ));
         }
 
         // The response lists the hashes that are MISSING, so the files to upload are the ones whose
         // hash appears in that list. A hash we do not recognise is ignored rather than guessed at.
-        let value: serde_json::Value = response.json().map_err(|_| VeloctError::Deploy {
-            target: self.target.id.clone(),
-            sub_target: payload.sub_target.as_str().to_string(),
-            message: "Cloudflare returned a hash check that is not JSON".to_string(),
-        })?;
+        let value: serde_json::Value =
+            response
+                .json()
+                .map_err(|_| self.fail(payload.sub_target, "Cloudflare returned a hash check that is not JSON"))?;
 
         let missing: Vec<String> = value
             .get("result")
@@ -438,8 +492,9 @@ impl CloudflarePagesAdapter {
     }
 
     /// Upload one file's bytes.
-    fn upload_file(&self, file: &PushFile) -> Result<()> {
-        let request = HttpRequest::post(format!("{}/upload", self.base()))
+    fn upload_file(&self, file: &PushFile, sub_target: SubTarget) -> Result<()> {
+        let base = self.base(sub_target)?;
+        let request = HttpRequest::post(format!("{base}/upload"))
             .bearer(&self.token)
             .header("Content-Type", "application/octet-stream")
             .bytes(file.bytes.clone());
@@ -448,16 +503,15 @@ impl CloudflarePagesAdapter {
         if response.is_success() {
             return Ok(());
         }
-        Err(VeloctError::Deploy {
-            target: self.target.id.clone(),
-            sub_target: self.target.id.clone(),
-            message: format!(
+        Err(self.fail(
+            sub_target,
+            format!(
                 "Cloudflare rejected the upload of {} with HTTP {}: {}",
                 file.relative_path,
                 response.status,
                 response.text()
             ),
-        })
+        ))
     }
 
     /// Create the deployment that references every hash.
@@ -474,20 +528,19 @@ impl CloudflarePagesAdapter {
         });
         let _ = missing;
 
-        let request = HttpRequest::post(format!("{}/deployments", self.base()))
+        let request = HttpRequest::post(format!("{}/deployments", self.base(payload.sub_target)?))
             .bearer(&self.token)
             .json(body);
         let response = self.client.execute(request)?;
         if !response.is_success() {
-            return Err(VeloctError::Deploy {
-                target: self.target.id.clone(),
-                sub_target: payload.sub_target.as_str().to_string(),
-                message: format!(
+            return Err(self.fail(
+                payload.sub_target,
+                format!(
                     "Cloudflare rejected the deployment with HTTP {}: {}",
                     response.status,
                     response.text()
                 ),
-            });
+            ));
         }
 
         let url = response
@@ -503,7 +556,7 @@ impl CloudflarePagesAdapter {
             .or_else(|| {
                 Some(format!(
                     "https://{}.pages.dev",
-                    self.project_or_works()
+                    self.project_for(payload.sub_target).ok()?
                 ))
             });
 
@@ -512,7 +565,8 @@ impl CloudflarePagesAdapter {
             message: format!(
                 "deployed {} files to Cloudflare Pages project {}",
                 payload.file_count(),
-                self.project_or_works()
+                self.project_for(payload.sub_target)
+                    .unwrap_or_else(|_| "?".to_string())
             ),
             url,
             manual: false,
@@ -538,29 +592,26 @@ impl DeployAdapter for CloudflarePagesAdapter {
         // Only the missing hashes are uploaded, so re-publishing a mostly-unchanged site sends almost
         // nothing.
         for file in &missing {
-            self.upload_file(file)?;
+            self.upload_file(file, payload.sub_target)?;
         }
         self.create_deployment(payload, &missing)
     }
 
     fn test_connection(&self) -> Result<String> {
-        let request = HttpRequest::get(self.base()).bearer(&self.token);
+        let project = self.project_for(SubTarget::Main)?;
+        let request = HttpRequest::get(self.base(SubTarget::Main)?).bearer(&self.token);
         let response = self.client.execute(request)?;
         if response.is_success() {
-            return Ok(format!(
-                "Cloudflare project {} is reachable",
-                self.project_or_works()
-            ));
+            return Ok(format!("Cloudflare project {project} is reachable"));
         }
-        Err(VeloctError::Deploy {
-            target: self.target.id.clone(),
-            sub_target: "main".to_string(),
-            message: format!(
+        Err(self.fail(
+            SubTarget::Main,
+            format!(
                 "Cloudflare rejected the project check with HTTP {}: {}",
                 response.status,
                 response.text()
             ),
-        })
+        ))
     }
 }
 
@@ -689,7 +740,21 @@ mod tests {
 
     fn frozen(kind: TargetKind, project: &str) -> FrozenTarget {
         let mut config = TargetConfig::new("t", kind);
+        if kind == TargetKind::CloudflarePages {
+            // A real account id, because the adapter refuses to build a URL without one.
+            config.account_id = Some("0123456789abcdef0123456789abcdef".to_string());
+        }
         config.project = Some(project.to_string());
+        FrozenTarget::from(&config)
+    }
+
+    /// A main project and a DIFFERENT works project, which is the only shape that keeps the two
+    /// publish roots on separate origins.
+    fn frozen_with_works(project: &str, works: &str) -> FrozenTarget {
+        let mut config = TargetConfig::new("t", TargetKind::CloudflarePages);
+        config.account_id = Some("0123456789abcdef0123456789abcdef".to_string());
+        config.project = Some(project.to_string());
+        config.works_project = Some(works.to_string());
         FrozenTarget::from(&config)
     }
 
@@ -846,7 +911,6 @@ mod tests {
 
         let adapter = CloudflarePagesAdapter::new(
             frozen(TargetKind::CloudflarePages, "my-site"),
-            "acct",
             "token",
             std::sync::Arc::new(client.clone()),
         );
@@ -870,7 +934,6 @@ mod tests {
 
         let adapter = CloudflarePagesAdapter::new(
             frozen(TargetKind::CloudflarePages, "my-site"),
-            "acct",
             "token",
             std::sync::Arc::new(client.clone()),
         );
@@ -899,7 +962,6 @@ mod tests {
 
         let adapter = CloudflarePagesAdapter::new(
             frozen(TargetKind::CloudflarePages, "my-site"),
-            "acct",
             "secret-token",
             std::sync::Arc::new(client.clone()),
         );
@@ -929,7 +991,6 @@ mod tests {
         );
         let adapter = CloudflarePagesAdapter::new(
             frozen(TargetKind::CloudflarePages, "my-site"),
-            "acct",
             "token",
             std::sync::Arc::new(client.clone()),
         );
@@ -952,7 +1013,6 @@ mod tests {
 
         let adapter = CloudflarePagesAdapter::new(
             frozen(TargetKind::CloudflarePages, "my-site"),
-            "acct",
             "token",
             std::sync::Arc::new(client.clone()),
         );
@@ -973,7 +1033,6 @@ mod tests {
 
         let adapter = CloudflarePagesAdapter::new(
             frozen(TargetKind::CloudflarePages, "my-site"),
-            "acct",
             "token",
             std::sync::Arc::new(client.clone()),
         );
@@ -992,7 +1051,6 @@ mod tests {
         let client = FakeHttpClient::new().on_url_contains("/pages/projects", 200, "{}");
         let adapter = CloudflarePagesAdapter::new(
             frozen(TargetKind::CloudflarePages, "my-site"),
-            "acct",
             "token",
             std::sync::Arc::new(client.clone()),
         );
@@ -1006,12 +1064,116 @@ mod tests {
         let client = FakeHttpClient::new().on_url_contains("/pages/projects", 404, "project not found");
         let adapter = CloudflarePagesAdapter::new(
             frozen(TargetKind::CloudflarePages, "my-site"),
-            "acct",
             "token",
             std::sync::Arc::new(client.clone()),
         );
         let error = adapter.test_connection().unwrap_err();
         assert!(error.to_string().contains("project not found"), "{error}");
+    }
+
+    #[test]
+    fn the_cloudflare_url_keeps_the_account_id_and_the_project_name_apart() {
+        // The real deployment answered HTTP 404 code 10404 because one string was used as BOTH the
+        // account path segment and the project path segment. The URL is the contract here.
+        let dir = TempDir::new().unwrap();
+        write_root(dir.path(), &[("index.html", "<html>")]);
+        let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
+        let client = FakeHttpClient::new()
+            .on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#)
+            .on_url_contains("/deployments", 200, "{}");
+
+        let adapter = CloudflarePagesAdapter::new(
+            frozen(TargetKind::CloudflarePages, "my-site"),
+            "token",
+            std::sync::Arc::new(client.clone()),
+        );
+        adapter.push(&payload).unwrap();
+
+        for request in client.recorded() {
+            assert!(
+                request.url.starts_with(
+                    "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/my-site"
+                ),
+                "unexpected Cloudflare URL: {}",
+                request.url
+            );
+        }
+    }
+
+    #[test]
+    fn works_are_pushed_to_the_works_project_and_never_to_the_main_one() {
+        let dir = TempDir::new().unwrap();
+        write_root(dir.path(), &[("index.html", "<html>")]);
+        let payload = PushPayload::read(SubTarget::Works, dir.path()).unwrap();
+        let client = FakeHttpClient::new()
+            .on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#)
+            .on_url_contains("/deployments", 200, "{}");
+
+        let adapter = CloudflarePagesAdapter::new(
+            frozen_with_works("my-site", "my-works"),
+            "token",
+            std::sync::Arc::new(client.clone()),
+        );
+        adapter.push(&payload).unwrap();
+
+        for request in client.recorded() {
+            assert!(
+                request.url.ends_with("/pages/projects/my-works/upload/check-missing")
+                    || request.url.ends_with("/pages/projects/my-works/deployments"),
+                "works must never be published over the main project: {}",
+                request.url
+            );
+        }
+    }
+
+    #[test]
+    fn a_cloudflare_target_without_an_account_id_fails_before_any_request() {
+        let dir = TempDir::new().unwrap();
+        write_root(dir.path(), &[("index.html", "<html>")]);
+        let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
+        let client = FakeHttpClient::new().on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#);
+
+        let mut config = TargetConfig::new("t", TargetKind::CloudflarePages);
+        // The legacy shape: a project name and no account id. It must not be reused as the account.
+        config.project = Some("my-site".to_string());
+        let adapter = CloudflarePagesAdapter::new(
+            FrozenTarget::from(&config),
+            "token",
+            std::sync::Arc::new(client.clone()),
+        );
+
+        let error = adapter.push(&payload).unwrap_err();
+        assert!(error.to_string().contains("账号 ID"), "{error}");
+        assert!(client.recorded().is_empty(), "no request may be sent");
+    }
+
+    #[test]
+    fn a_works_payload_without_a_works_project_fails_before_any_request() {
+        let dir = TempDir::new().unwrap();
+        write_root(dir.path(), &[("index.html", "<html>")]);
+        let payload = PushPayload::read(SubTarget::Works, dir.path()).unwrap();
+        let client = FakeHttpClient::new().on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#);
+
+        let adapter = CloudflarePagesAdapter::new(
+            frozen(TargetKind::CloudflarePages, "my-site"),
+            "token",
+            std::sync::Arc::new(client.clone()),
+        );
+        let error = adapter.push(&payload).unwrap_err();
+        assert!(error.to_string().contains("作品站项目"), "{error}");
+        assert!(client.recorded().is_empty(), "no request may be sent");
+    }
+
+    #[test]
+    fn cloudflare_identifiers_are_validated_by_their_own_rules() {
+        assert!(valid_account_id("0123456789abcdef0123456789abcdef"));
+        for bad in ["", "my-site", "0123", "0123456789abcdef0123456789abcdeg"] {
+            assert!(!valid_account_id(bad), "{bad}");
+        }
+        assert!(valid_project_name("my-site"));
+        for bad in ["", "-site", "site-", "my site", "my.site", "https://x.pages.dev"] {
+            assert!(!valid_project_name(bad), "{bad}");
+        }
     }
 
     #[test]

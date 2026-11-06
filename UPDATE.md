@@ -2,7 +2,26 @@
 
 > 面向测试者和下一位 AI。这里记录当前工作树中最近完成的用户可见调整；不是产品契约，也不替代 `docs/spec/02-test-matrix.md`。
 >
-> 最新为用户授权的源码公开与 GPL-3.0 许可整理。此前各轮的测试包、哈希与失败仅为历史，不等于当前版本验收。
+> 最新为 Cloudflare 自动部署 404 修复的源码实现与回归。已发布 1.0.1 安装包未更新；此前各轮的测试包、哈希与失败仅为历史，不等于开发版验收。
+
+## Cloudflare 自动部署修复：账号 ID 与项目名拆开（2026-11-06，源码开发版）
+
+- 用户实机点击部署后报告 `HTTP 404`、错误码 `10404 No route for that URI`。根因是表单只有一个「主站项目 / 账号」输入框，后端把这个值同时当作 Pages API 的账号段和项目段，于是请求打到了 `/accounts/项目名/pages/projects/项目名`。
+- [部署目标模型](<crates/veloct-deploy/src/target.rs>) 新增独立 `account_id` 字段（旧配置缺失时解析为 `None`，不猜测、不回填项目名）；保存时分别校验账号 ID 为 32 位十六进制、项目名为合法的 Pages 项目名，并拒绝主站与作品站使用同一个项目。
+- [Cloudflare 适配器](<crates/veloct-deploy/src/adapter.rs>) 按子目标解析项目：主站用「主站项目名称」，作品用「作品项目」。作品子目标不再回落到主站项目；未配置作品项目时明确报错并跳过，而不是悄悄覆盖主站。
+- [部署面板](<src/DeployPanel.tsx>) 增加「Cloudflare 账号 ID」一栏，与「主站项目名称」并列展示，并在字段下方写明各自的复制位置（账号 ID 在控制台右侧 API 区域，项目名在 Workers & Pages 项目列表）。原先「暂不可用」的警告已删除。
+- 回归：`cargo test -p veloct-deploy` 121 通过、`-p veloct-app` 207 通过（1 ignored）、`-p veloct-core` 59 通过；两 crate 严格 clippy（`-D warnings`）通过；`npm.cmd run test:ui` 278 通过（22 文件）；`npm.cmd run build:ui` 通过；[部署面板浏览器回归](<scripts/verify-edgeone-deploy.mjs>) 在 1440/1024 两个宽度通过，断言了「缺账号 ID 时不写入目标」「保存时账号与项目分别提交」，无页面错误。
+- 边界：这些是 fixture 与单元测试，**没有对真实 Cloudflare 账号跑通端到端上传**；本次未打包安装包。真实账号验证仍需业主提供账号或自行点击部署确认。
+
+## GitHub Pages 自动部署（2026-10-24，源码开发版）
+
+- 按用户要求实现实际自动部署入口，而非仅手动教程：[部署面板](<src/DeployPanel.tsx>) / [表单](<src/lib/deployForm.ts>)、[应用编排](<crates/veloct-app/src/deploy.rs>) 和 [GitHub Pages 适配器](<crates/veloct-deploy/src/github_pages.rs>) 已连通。Token 使用既有 OS 凭据库，编辑留空保留旧凭据；保存、发布或切换类型不上传，只有点击部署才处理全部启用目标。
+- 当前只支持公开的 `owner/owner.github.io` 主站，拒绝作品目标。读取实际 `site/dist/site`，有模板时不回退陈旧根 `dist`，拒绝产物祖先/文件符号链接、私有路径和不安全文件。Git Database API 维护带管理标记的独立 `gh-pages`，增量复用 blob、替换完整树、非强制更新；不接管其他 Pages 配置、现有未管理分支或自定义域名。
+- 轮询且只接受本次提交的 Pages `built`，旧绿色构建、失败、缺少提交或超时均不报成功。请求错误脱敏且不自动重传；5000 文件 / 50 MiB 总量 / 10 MiB 单文件限制在网络写入前检查。复用已锁定的 `sha1` 依赖核验 Git blob，不升级第三方依赖。
+- 验证：UI **277 tests / 22 files**；TypeScript / Vite 生产构建通过。新增 [GitHub Pages 生产 Edge 回归](<scripts/verify-github-pages-deploy.mjs>) 与既有 EdgeOne 脚本均 **1440 / 1024** 通过，覆盖保存与部署分离、字段禁用、编辑留空、错误与结果回显及无横向溢出。浏览器 IPC 和 HTTP 为隔离 fixture，不是真实 GitHub 网站部署。
+- Rust 完整串行 `test --workspace --no-fail-fast -- --test-threads=1` 最终 **1588 passed / 0 failed / 17 ignored / 47 targets**；相关应用 **206 passed / 1 ignored**、部署 **115 passed**。部署 crate 严格 Clippy `-D warnings` 通过；标准 workspace Clippy 退出0。全 workspace 严格 Clippy 因既有 `site_settings.rs:632` 的 `field_reassign_with_default` 未过，未压制或无关修改该警告。
+- 失败记录保留：首次全量回归仅历史 `cancelling_the_install_kills_the_tree_it_started` 在 `site_install.rs:263` 失败；临时诊断发现假安装器继续到 `node_modules` 阶段。恢复临时诊断后单项及完整串行重跑通过，终止实现/测试断言未改，不能宣称 Windows 进程不稳定已根治。后续产物符号链接边界也经相关回归复核。
+- [使用指南](<docs/guides/github-pages.md>) 区分开发版自动方案与 1.0.1 手动上传。**本轮尚未重建新功能安装包、没有提交推送产品改动、没有覆盖 1.0.1 标签或 Release，也没有安装或部署用户网站**；当前源码开发版功能不能当作已发布包能力。
 
 ## 源码公开与 GPL-3.0（2026-10-19）
 

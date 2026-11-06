@@ -37,6 +37,11 @@ try {
           return null;
         }
         if (cmd === 'set_deploy_enabled') { window.deployEnabled = args.enabled; return null; }
+        if (cmd === 'delete_deploy_target') {
+          const at = targets.findIndex(t => t.id === args.id);
+          if (at >= 0) targets.splice(at, 1);
+          return at >= 0;
+        }
         if (cmd === 'deploy_now') {
           if (window.holdDeploy) await new Promise(resolve => { window.finishDeploy = resolve; });
           const failed = window.cloudFailure;
@@ -53,24 +58,64 @@ try {
     const calls = cmd => page.evaluate(cmd => window.calls.filter(c => c.cmd === cmd), cmd);
     assert.equal((await calls('deploy_now')).length, 0, 'Opening settings must not deploy');
     const kind = panel.locator('select');
+    // The account id and the project name are separate fields: one value for both is what answered
+    // HTTP 404 code 10404 against the real Pages API.
+    await panel.locator('#deploy-account-help').waitFor();
+    assert.match(await panel.locator('#deploy-account-help').innerText(), /32 位十六进制/);
+    assert.match(await panel.locator('#deploy-project-help').innerText(), /项目名称/);
+    assert.doesNotMatch(await panel.locator('#deploy-project-help').innerText(), /无法分别填写/);
+    assert.match(await panel.locator('#deploy-credential-help').innerText(), /Cloudflare Pages \/ Edit/);
+    // Saving without an account id is refused before the target is written.
+    await panel.locator('input[aria-describedby="deploy-id-help"]').fill('cf-home');
+    await panel.getByLabel('主站项目名称').fill('my-site');
+    await panel.getByRole('button', { name: '保存目标' }).click();
+    // The refusal is a Feedback notice, which renders in the notification host, not inside the panel.
+    await page.getByText('Cloudflare 需要 32 位十六进制的账号 ID', { exact: false }).waitFor();
+    assert.equal((await calls('save_deploy_target')).length, 0, 'an invalid Cloudflare target must not be saved');
+    await panel.getByLabel('Cloudflare 账号 ID').fill('0123456789abcdef0123456789abcdef');
+    await panel.getByLabel('主站项目名称').fill('my-site');
+    await panel.getByRole('button', { name: '保存目标' }).click();
+    await page.waitForFunction(() => window.calls.some(c => c.cmd === 'save_deploy_target'));
+    const saved = (await calls('save_deploy_target')).at(-1).args.request;
+    assert.equal(saved.account_id, '0123456789abcdef0123456789abcdef');
+    assert.equal(saved.project, 'my-site');
+    // Remove the fixture target again so the EdgeOne counts below stay stable.
+    await panel.locator('.target-list li').filter({ hasText: 'cf-home' })
+      .getByRole('button', { name: '删除', exact: true }).click();
+    await page.waitForFunction(() => !document.body.innerText.includes('cf-home'));
+    await kind.selectOption('github_pages');
+    assert.match(await panel.locator('#deploy-project-help').innerText(), /VellowK\/VellowK.github.io/);
+    assert.match(await panel.locator('#deploy-credential-help').innerText(), /Fine-grained tokens/);
+    assert.match(await panel.locator('#deploy-works-project-help').innerText(), /仅支持主站/);
+    await kind.selectOption('onepanel');
+    assert.match(await panel.locator('#deploy-credential-help').innerText(), /不需要此凭据/);
     await kind.selectOption('edgeone_mainland');
+    assert.match(await panel.locator('#deploy-project-help').innerText(), /项目详情/);
+    assert.match(await panel.locator('#deploy-credential-help').innerText(), /创建 API Token/);
+    assert.match(await panel.locator('#deploy-origin-help').innerText(), /仅记录和展示/);
+    for (const help of await panel.locator('.deploy-field-help').all()) {
+      const dimensions = await help.evaluate(element => ({ client: element.clientWidth, scroll: element.scrollWidth }));
+      assert.ok(dimensions.client > 0 && dimensions.scroll <= dimensions.client + 1, 'field guidance must fit its container');
+    }
     await panel.getByText('主站项目 ID', { exact: true }).waitFor();
     await kind.selectOption('edgeone_international');
     assert.equal(await kind.inputValue(), 'edgeone_international');
     await panel.getByText(/不需要腾讯云 SecretId/).waitFor();
     const fields = panel.locator('input:not([type=checkbox])');
+    // The Cloudflare save above already wrote one target; these assertions are about deltas.
+    const savedBefore = (await calls('save_deploy_target')).length;
     await fields.nth(0).fill('new-global');
     await fields.nth(1).fill('same-id');
     await fields.nth(2).fill('same-id');
     await panel.getByRole('button', { name: '保存目标', exact: true }).click();
     await page.locator('.toast--error').filter({ hasText: '互相覆盖' }).waitFor();
-    assert.equal((await calls('save_deploy_target')).length, 0);
+    assert.equal((await calls('save_deploy_target')).length, savedBefore);
     await fields.nth(2).fill('works-new');
     await fields.nth(3).fill('https://works-new.example.com');
     await fields.nth(4).fill('fixture-api-token');
     await panel.getByRole('button', { name: '保存目标', exact: true }).click();
     await page.locator('.toast--success').getByText('目标已保存。', { exact: false }).waitFor();
-    assert.equal((await calls('save_deploy_target')).length, 1);
+    assert.equal((await calls('save_deploy_target')).length, savedBefore + 1);
     assert.equal((await calls('deploy_now')).length, 0, 'Saving credentials must not deploy');
     assert.equal(await fields.nth(4).inputValue(), '', 'Token is cleared, never reloaded from OS store');
     await panel.locator('.target-list li').filter({ hasText: 'cn' }).first().getByRole('button', { name: '编辑', exact: true }).click();

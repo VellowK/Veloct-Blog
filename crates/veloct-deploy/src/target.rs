@@ -324,6 +324,8 @@ impl LogicalTargetRun {
 pub enum TargetKind {
     /// Cloudflare Pages, which has a documented direct-upload API.
     CloudflarePages,
+    /// GitHub Pages, using a separate managed gh-pages branch.
+    GithubPages,
     /// EdgeOne, mainland China.
     EdgeOneMainland,
     /// EdgeOne, international.
@@ -336,6 +338,7 @@ impl TargetKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::CloudflarePages => "cloudflare_pages",
+            Self::GithubPages => "github_pages",
             Self::EdgeOneMainland => "edgeone_cn",
             Self::EdgeOneInternational => "edgeone_intl",
             Self::OnePanel => "onepanel",
@@ -351,7 +354,7 @@ impl TargetKind {
     pub fn is_automatic(self) -> bool {
         matches!(
             self,
-            Self::CloudflarePages | Self::EdgeOneMainland | Self::EdgeOneInternational
+            Self::CloudflarePages | Self::GithubPages | Self::EdgeOneMainland | Self::EdgeOneInternational
         )
     }
 
@@ -365,6 +368,7 @@ impl TargetKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::CloudflarePages => "Cloudflare Pages",
+            Self::GithubPages => "GitHub Pages",
             Self::EdgeOneMainland => "EdgeOne · 中国大陆",
             Self::EdgeOneInternational => "EdgeOne · 国际",
             Self::OnePanel => "1Panel（手动上传）",
@@ -382,6 +386,14 @@ pub struct TargetConfig {
     pub id: String,
     pub kind: TargetKind,
     pub enabled: bool,
+    /// The Cloudflare account id the main project lives in.
+    ///
+    /// Kept apart from `project` because the Pages API addresses a project as
+    /// `/accounts/{account id}/pages/projects/{project name}`. One string for both made every
+    /// request address an account named after the project, which a real deployment reported as
+    /// HTTP 404 code 10404 ("No route for that URI").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
     /// The account or project the main root deploys to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -405,6 +417,7 @@ impl TargetConfig {
             id: id.into(),
             kind,
             enabled: true,
+            account_id: None,
             project: None,
             works_project: None,
             works_origin: None,
@@ -431,9 +444,40 @@ impl TargetConfig {
             return Err("a deployment target needs an id".into());
         }
         match self.kind {
+            TargetKind::GithubPages => {
+                if !crate::github_pages::valid_repository(self.project.as_deref().unwrap_or_default()) {
+                    return Err("GitHub Pages 仓库格式为 用户名/用户名.github.io；暂不支持仓库子路径站点。".into());
+                }
+                if self.works_project.is_some() || self.works_origin.is_some() {
+                    return Err("GitHub Pages 自动目标当前仅部署主站；作品站请使用独立部署目标。".into());
+                }
+            }
             TargetKind::CloudflarePages => {
-                if self.project.as_deref().unwrap_or("").trim().is_empty() {
-                    return Err("Cloudflare Pages needs a project".into());
+                if !crate::adapter::valid_account_id(
+                    self.account_id.as_deref().unwrap_or_default().trim(),
+                ) {
+                    return Err(
+                        "Cloudflare 需要 32 位十六进制的账号 ID（控制台右侧 API 区域可复制），不能填项目名。"
+                            .into(),
+                    );
+                }
+                if !crate::adapter::valid_project_name(
+                    self.project.as_deref().unwrap_or_default().trim(),
+                ) {
+                    return Err(
+                        "Cloudflare 需要项目名称（Workers & Pages 项目列表），不是账号 ID 或网址。"
+                            .into(),
+                    );
+                }
+                if let Some(works) = &self.works_project {
+                    if !crate::adapter::valid_project_name(works.trim()) {
+                        return Err("Cloudflare 作品站需要有效的项目名称。".into());
+                    }
+                    if Some(works.trim()) == self.project.as_deref().map(str::trim) {
+                        return Err(
+                            "主站与作品站必须使用不同的 Cloudflare 项目，避免互相覆盖。".into()
+                        );
+                    }
                 }
             }
             TargetKind::OnePanel => {
@@ -479,6 +523,8 @@ pub struct FrozenTarget {
     pub kind: TargetKind,
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub works_project: Option<String>,
@@ -492,6 +538,7 @@ impl From<&TargetConfig> for FrozenTarget {
             id: config.id.clone(),
             kind: config.kind,
             enabled: config.enabled,
+            account_id: config.account_id.clone(),
             project: config.project.clone(),
             works_project: config.works_project.clone(),
             works_origin: config.works_origin.clone(),
@@ -875,11 +922,18 @@ mod tests {
     }
 
     #[test]
-    fn validation_requires_a_project_for_the_automatic_kinds() {
+    fn validation_requires_an_account_id_and_a_project_for_cloudflare() {
         let mut config = TargetConfig::new("cf", TargetKind::CloudflarePages);
-        assert!(config.validate().unwrap_err().contains("project"));
+        // A project name is not an account id: the two are different path segments of the Pages API.
         config.project = Some("my-site".to_string());
+        assert!(config.validate().unwrap_err().contains("账号 ID"));
+        config.account_id = Some("0123456789abcdef0123456789abcdef".to_string());
         assert!(config.validate().is_ok());
+        assert!(config.validate().is_ok());
+
+        let mut missing_project = TargetConfig::new("cf", TargetKind::CloudflarePages);
+        missing_project.account_id = Some("0123456789abcdef0123456789abcdef".to_string());
+        assert!(missing_project.validate().unwrap_err().contains("项目名称"));
 
         // A 1Panel target only exports, so it needs nothing.
         let export = TargetConfig::new("panel", TargetKind::OnePanel);
@@ -887,8 +941,25 @@ mod tests {
     }
 
     #[test]
+    fn a_cloudflare_target_saves_the_account_and_the_project_separately() {
+        let mut config = TargetConfig::new("cf", TargetKind::CloudflarePages);
+        config.account_id = Some("0123456789abcdef0123456789abcdef".to_string());
+        config.project = Some("my-site".to_string());
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains("\"account_id\":\"0123456789abcdef0123456789abcdef\""));
+        assert!(json.contains("\"project\":\"my-site\""));
+
+        // A target saved before the field existed parses with no account id rather than failing.
+        let legacy = r#"{"id":"cf","kind":"cloudflare_pages","enabled":true,"project":"my-site"}"#;
+        let parsed: TargetConfig = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.account_id, None);
+        assert_eq!(parsed.project.as_deref(), Some("my-site"));
+    }
+
+    #[test]
     fn validation_rejects_a_relative_works_origin() {
         let mut config = TargetConfig::new("cf", TargetKind::CloudflarePages);
+        config.account_id = Some("0123456789abcdef0123456789abcdef".to_string());
         config.project = Some("site".to_string());
         config.works_origin = Some("works.example.com".to_string());
         assert!(config.validate().unwrap_err().contains("http://"));

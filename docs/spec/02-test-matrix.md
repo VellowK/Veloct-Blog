@@ -7,6 +7,20 @@
 
 Legend: **P** = planned, **I** = implemented, **F** = failing (regression), **S** = superseded by an explicit later owner request.
 
+## GitHub Pages automatic deployment — 2026-10-24 source development round
+
+| Behaviour / command | Evidence / limit |
+|---|---|
+| Git Database / Pages adapter and configuration | [Offline tests](<../../crates/veloct-deploy/src/github_pages/tests.rs>): first/repeated deploy, exact commit build status, blob hash validation/reuse, complete tree replacement, non-force update, marker ownership, repository/source/custom-domain refusal, unsafe files/symlinks/limits, redacted errors and no automatic retry. Tests do not contact GitHub |
+| App routing and published output | [App tests](<../../crates/veloct-app/src/deploy.rs>): kind/credential mapping, actual `site/dist/site`, no stale root-dist fallback when a template exists, symlink ancestor refusal; existing EdgeOne path retained |
+| `npm.cmd run test:ui -- --run`; `npm.cmd run build:ui` | **277 passed / 22 files**; production TS/Vite build passed, existing chunk-size advisory retained |
+| `node scripts/verify-github-pages-deploy.mjs`; `node scripts/verify-edgeone-deploy.mjs` | Both production Edge fixtures passed at **1440 / 1024**: save does not deploy, work targets disabled, existing credential preserved on blank edit, explicit deploy/error/results and overflow checks; isolated IPC, not live account or installed WebView evidence |
+| `scripts/cargo.ps1 test --workspace --no-fail-fast -- --test-threads=1` | Final **1588 passed / 0 failed / 17 ignored / 47 targets**; related app206+1ignored / deploy115. Initial full run failed only historical `cancelling_the_install_kills_the_tree_it_started` at `site_install.rs:263`; diagnostic assertion reverted, isolated and full reruns passed with no termination implementation/test change. Flakiness not declared fixed |
+| `scripts/cargo.ps1 clippy -p veloct-deploy --all-targets -- -D warnings`; `scripts/cargo.ps1 clippy --workspace --all-targets` | Both exit0. Full workspace **strict** clippy had first exited101 on existing `site_settings.rs:632` `field_reassign_with_default`; not hidden or suppressed |
+| Distribution / live service boundary | Development source only: no new feature installer built, no Release/tag replacement, no install/uninstall or real GitHub website deployment. Published1.0.1 remains unchanged and lacks the new UI; [guide](<../guides/github-pages.md>) retains its manual flow |
+
+These records supplement, not replace, the historical A–G rows and per-release measurements below.
+
 ## A. Release / build consistency — handoff §23
 
 | # | Clause | Test id | Crate / path | State |
@@ -442,6 +456,8 @@ Official-source/protocol verification is not real-account deployment evidence.
 | D251 | Desktop admin shares one Claude-dark page and card system | [Production Edge](<../../scripts/verify-admin-dark.mjs>) at1440/1024 checks12 navigation pages and4 settings sections:28px display headings,12px elevated cards, no horizontal overflow or ordinary-panel nested scrolling, one h1 plus18px h2 in embedded settings; no JS errors or implicit publish/deploy/upload | frontend / real browser fixture | **I** |
 | D252 | Visual unification preserves writing and explicit operations | UI271/21files, TS/Vite218modules and five-UI/site-images/document-resources/editor-preview/profile-settings/menu-page-picker/S3/EdgeOne scripts all pass1440/1024; covers staged attachments, notices/back-buffer, crop/explicit save, resource isolation, single editor, menu focus and no implicit deployment. No Rust/template behavior changes or fresh workspace run; previous install-cancellation failure remains recorded. Browser IPC/cloud/file fixtures are not live-account or installed-WebView evidence | frontend / regression | **I** |
 | D253 | Admin-dark source is delivered as rebuilt test binaries, not a published release | Installer exit0/release6m08s, standalone EXE initially NotSigned then supplemented; final EXE and NSIS Check bothValid with local self-signed117C9922717A3A7D240B9340917781EA5B9F577F; source sidecar matches fresh build. 2026-10-18 final hashes/times in NEXT_AI/UPDATE. No install/live-account/deploy/release; version1.0.0 and SmartScreen limitation retained | packaging / local signing | **I** |
+
+| D254 | Cloudflare Pages keeps the account id and the project name apart, and works never target the main project | [Adapter](<../../crates/veloct-deploy/src/adapter.rs>) tests assert the full `/accounts/{32 hex}/pages/projects/{project}` URL, that works push to the works project only, that a target without an account id fails before any request (the old project-name-as-account fallback is refused), and that identifiers validate separately; [target model](<../../crates/veloct-deploy/src/target.rs>) covers separate persistence plus legacy JSON without the field; app-level factory test drives the real pipeline and asserts both segments; [deploy form](<../../tests/deployForm.test.ts>) covers the same rules; [Edge fixture](<../../scripts/verify-edgeone-deploy.mjs>) at1440/1024 refuses to save without an account id and submits `account_id` and `project` separately. veloct-deploy121/veloct-app207+1ignored/veloct-core59 pass, strict clippy0; no live Cloudflare account was contacted, so real end-to-end upload stays unproven | deploy adapter / frontend / real browser fixture | **I** |
 
 ## E. Content / index integrity — handoff §3, §9, §20, §21
 

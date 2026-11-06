@@ -99,11 +99,10 @@ test('the site reads the shared catalogue and draws a letter when there is no ic
   assert.match(icon, /platform\.label\.slice\(0, 1\)/, 'the no-icon branch must draw the label, not a blank');
 
   const sidebar = readFileSync(new URL('components/LeftSidebar.astro', SITE), 'utf8');
-  assert.match(sidebar, /import SocialIcon from '\.\/SocialIcon\.astro'/, 'the sidebar must use the glyph component');
-  assert.match(sidebar, /findSocialPlatform\(entry\.icon\)/, 'the sidebar label must fall back to the platform name');
-  // A contact the catalogue does not know must still be rendered: dropping it would remove the user's
-  // own data from the page without saying so.
-  assert.match(sidebar, /entry\.url \? \(/);
+  assert.doesNotMatch(sidebar, /site\.social|social\.map|<SocialIcon/, 'contact details must not return to the sidebar');
+  const homepage = readFileSync(new URL('components/ProfileHome.astro', SITE), 'utf8');
+  assert.match(homepage, /aria-label="联系方式"/, 'the homepage must retain the contact section');
+  assert.match(homepage, /<SocialIcon/, 'homepage contacts must retain platform icons');
 });
 
 test('the desktop form picks from the same catalogue it writes', () => {

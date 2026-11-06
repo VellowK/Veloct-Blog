@@ -2305,6 +2305,14 @@ button.primary {
   font-size: 12px;
 }
 
+.deploy-panel .deploy-field-help {
+  display: block;
+  color: var(--ink-400);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
 /* The storage-target form and the target list (handoff.md sections 13.10-13.13; PROCESSING.md 5.5) are
    now built from the shell's own `.row`, `.form-grid`, `.field`, `.subform` and `.state` — see the
    attachment pool block above. The classes that used to live here (`.storage-list`, `.storage-form`,

@@ -33,7 +33,7 @@ use veloct_core::http::HttpClient;
 use veloct_core::{Clock, Result, VeloctError};
 use veloct_deploy::{
     CloudflarePagesAdapter, DeployAdapter, DistDecision, EdgeOnePagesAdapter, FrozenTarget,
-    LogicalStatus, ManualExportAdapter, Orchestrator, PublishPayloads, PublishResult, SubTarget,
+    GitHubPagesAdapter, LogicalStatus, ManualExportAdapter, Orchestrator, PublishPayloads, PublishResult, SubTarget,
     TargetAdapters, TargetConfig, TargetKind,
 };
 
@@ -249,15 +249,21 @@ fn with_adapters<R>(
         // has to outlive the CALLER's use of the map, which is why `deploy_with_client` builds the client, the
         // adapters and the orchestrator call inside one function body.
         let adapter: Option<Box<dyn DeployAdapter>> = match config.kind {
+            TargetKind::GithubPages => {
+                match (config.credential_ref.as_deref().and_then(credentials), shared.clone()) {
+                    (Some(token), Some(shared)) => Some(Box::new(GitHubPagesAdapter::new(target.clone(), token, shared))),
+                    _ => None,
+                }
+            }
             TargetKind::CloudflarePages => {
-                // The account id comes from the configuration and the token from the OS store by handle,
-                // because §12 keeps credentials out of SQLite.
-                let account = config.project.clone().unwrap_or_default();
+                // The account id and the project name come from the configuration, and the token from the
+                // OS store by handle, because §12 keeps credentials out of SQLite. Passing only ONE of the
+                // two is impossible now: the adapter reads them from the frozen target and refuses the
+                // request when either is missing, instead of building a URL that cannot resolve.
                 let token = config.credential_ref.as_deref().and_then(credentials);
                 match (token, shared.clone()) {
                     (Some(token), Some(shared)) => Some(Box::new(CloudflarePagesAdapter::new(
                         target.clone(),
-                        account,
                         token,
                         // The adapter OWNS a share of the client, because a `Box<dyn DeployAdapter>` is
                         // `'static` and could not hold a borrow.
@@ -289,16 +295,17 @@ fn with_adapters<R>(
             // bodies live on their own origin (§10.4). Without one, the sub-target is skipped.
             let works: Option<Box<dyn DeployAdapter>> = match &config.works_project {
                 Some(_) => match config.kind {
+                    TargetKind::GithubPages => None,
                     TargetKind::CloudflarePages => {
-                        let account = config.project.clone().unwrap_or_default();
                         let token = config.credential_ref.as_deref().and_then(credentials);
                         // A works sub-target is only added when both the credential AND a shareable client are
                         // available; otherwise the sub-target is skipped with a reason rather than attempted.
+                        // The adapter picks the project from each payload's sub-target, so the works payload
+                        // can never be published over the main project.
                         match (token, shared.clone()) {
                             (Some(token), Some(works_shared)) => {
                                 Some(Box::new(CloudflarePagesAdapter::new(
                                     target.clone(),
-                                    account,
                                     token,
                                     works_shared,
                                 )) as Box<dyn DeployAdapter>)
@@ -400,7 +407,14 @@ pub fn deploy_with_client(
     }
 
     // §14.1: ONE build, read once, shared by every target.
-    let (payloads, pushed_files) = read_payloads(&project_root.join("dist"))?;
+    let dist = dist_of(project_root);
+    if dist == project_root.join("site/dist")
+        && std::fs::symlink_metadata(project_root.join("site"))
+            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        return Err(VeloctError::Invalid("the site directory must not redirect deployment through a symbolic link".into()));
+    }
+    let (payloads, pushed_files) = read_payloads(&dist)?;
 
     let enabled: Vec<StoredTarget> = list.enabled_targets().into_iter().cloned().collect();
 
@@ -433,7 +447,7 @@ pub fn dist_decision(
 ) -> DistDecision {
     // The crate's own `decide` owns the comparison, so the reason it produces is the crate's and not a
     // second explanation invented here.
-    let _ = veloct_deploy::target::root_revision(&project_root.join("dist"));
+    let _ = veloct_deploy::target::root_revision(&dist_of(project_root));
     DistDecision::decide(expected_fingerprint, current_fingerprint)
 }
 
@@ -458,12 +472,13 @@ pub fn resendable_sub_targets(statuses: &[TargetResultView]) -> Vec<(String, Sub
 /// Parse a target kind.
 pub fn parse_kind(text: &str) -> Result<TargetKind> {
     match text.trim().to_ascii_lowercase().as_str() {
+        "github_pages" | "github" | "gh_pages" => Ok(TargetKind::GithubPages),
         "cloudflare_pages" | "cloudflare" | "cf" => Ok(TargetKind::CloudflarePages),
         "edgeone_mainland" | "edgeone_cn" => Ok(TargetKind::EdgeOneMainland),
         "edgeone_international" | "edgeone_intl" => Ok(TargetKind::EdgeOneInternational),
         "onepanel" | "1panel" => Ok(TargetKind::OnePanel),
         other => Err(VeloctError::Invalid(format!(
-            "unknown deploy target kind {other:?}; expected one of cloudflare_pages, edgeone_mainland, edgeone_international, onepanel"
+            "unknown deploy target kind {other:?}; expected one of github_pages, cloudflare_pages, edgeone_mainland, edgeone_international, onepanel"
         ))),
     }
 }
@@ -471,6 +486,7 @@ pub fn parse_kind(text: &str) -> Result<TargetKind> {
 /// The human name of a target kind, for the window.
 pub fn kind_label(kind: TargetKind) -> &'static str {
     match kind {
+        TargetKind::GithubPages => "GitHub Pages",
         TargetKind::CloudflarePages => "Cloudflare Pages",
         TargetKind::EdgeOneMainland => "EdgeOne(中国大陆)",
         TargetKind::EdgeOneInternational => "EdgeOne(国际)",
@@ -501,6 +517,7 @@ pub struct TargetView {
     pub enabled: bool,
     /// Whether this kind needs the user to upload by hand.
     pub manual: bool,
+    pub account_id: Option<String>,
     pub project: Option<String>,
     pub works_project: Option<String>,
     pub works_origin: Option<String>,
@@ -529,6 +546,7 @@ impl TargetListView {
                         kind_label: kind_label(target.kind).to_string(),
                         enabled: target.enabled,
                         manual: is_manual(target.kind),
+                        account_id: target.account_id.clone(),
                         project: target.project.clone(),
                         works_project: target.works_project.clone(),
                         works_origin: target.works_origin.clone(),
@@ -548,7 +566,14 @@ pub fn status_name(status: LogicalStatus) -> &'static str {
 
 /// The `dist` directory of a project.
 pub fn dist_of(project_root: &Path) -> PathBuf {
-    project_root.join("dist")
+    // Astro executes inside site/. Real projects must never deploy a stale legacy root dist.
+    let current = project_root.join("site/dist");
+    if std::fs::symlink_metadata(project_root.join("site")).is_ok() {
+        current
+    } else {
+        // Legacy isolated projects/tests without the managed Astro template.
+        project_root.join("dist")
+    }
 }
 
 #[cfg(test)]
@@ -572,6 +597,7 @@ mod tests {
             id: id.to_string(),
             kind,
             enabled: true,
+            account_id: None,
             project: Some("proj".to_string()),
             works_project: None,
             works_origin: None,
@@ -917,6 +943,38 @@ mod tests {
     }
 
     #[test]
+    fn a_cloudflare_deploy_sends_the_account_id_and_the_project_name_as_separate_segments() {
+        // The real run answered 404/10404 because the project name was used as the account segment.
+        // This drives the actual factory and the actual adapter, so the URL is the thing asserted.
+        let dir = project();
+        let mut list = TargetList::read(dir.path()).unwrap();
+        let mut config = target("cf", TargetKind::CloudflarePages);
+        config.account_id = Some("0123456789abcdef0123456789abcdef".to_string());
+        config.project = Some("my-site".to_string());
+        list.upsert(config);
+        list.write(dir.path()).unwrap();
+
+        let client = FakeHttpClient::new()
+            .on_url_contains("/upload/check-missing", 200, r#"{"result":[]}"#)
+            .on_url_contains("/deployments", 200, r#"{"result":{"url":"https://my-site.pages.dev"}}"#);
+        let outcome = deploy_with_client(dir.path(), "rel-1", &|_| Some("t".to_string()), &client, &clock())
+            .unwrap();
+        assert!(outcome.all_succeeded, "{:?}", outcome.targets);
+
+        let calls = client.recorded();
+        assert!(!calls.is_empty(), "the run must actually reach Cloudflare");
+        for call in calls {
+            assert!(
+                call.url.starts_with(
+                    "https://api.cloudflare.com/client/v4/accounts/0123456789abcdef0123456789abcdef/pages/projects/my-site"
+                ),
+                "the account id and the project are different path segments: {}",
+                call.url
+            );
+        }
+    }
+
+    #[test]
     fn a_target_with_no_works_project_has_no_works_adapter_so_the_sub_target_is_skipped() {
         let client = FakeHttpClient::new();
         with_adapters(
@@ -1118,6 +1176,45 @@ mod tests {
             dist_decision(dir.path(), "same", None),
             DistDecision::Rebuild { .. }
         ));
+    }
+
+    #[test]
+    fn github_pages_driver_uses_current_astro_artifact_not_stale_root_dist() {
+        use serde_json::json;
+        let dir = project();
+        std::fs::create_dir_all(dir.path().join("site/dist/site")).unwrap();
+        std::fs::write(dir.path().join("site/package.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("site/dist/site/index.html"), "fresh-home").unwrap();
+        assert_eq!(dist_of(dir.path()), dir.path().join("site/dist"));
+        let mut config = target("github", TargetKind::GithubPages);
+        config.project = Some("alice/alice.github.io".into());
+        let mut list = TargetList::default(); list.upsert(config); list.write(dir.path()).unwrap();
+        let tree = "2222222222222222222222222222222222222222";
+        let commit = "3333333333333333333333333333333333333333";
+        let client = FakeHttpClient::new()
+            .always(200, json!({"full_name":"alice/alice.github.io","private":false,"archived":false,"default_branch":"main"}).to_string())
+            .always(404, "{}") .always(404, "{}")
+            .always(201, json!({"sha":tree}).to_string())
+            .always(201, json!({"sha":commit}).to_string())
+            .always(201, "{}") .always(201, "{}")
+            .always(200, json!({"commit":commit,"status":"built"}).to_string());
+        let result = deploy_with_client(dir.path(), "release-github", &|_| Some("fixture-token".into()), &client, &clock()).unwrap();
+        assert_eq!(result.targets[0].kind, "github_pages");
+        assert_eq!(result.targets[0].main_status, "succeeded");
+        let requests = client.recorded();
+        let tree_request = requests.iter().find(|r| r.url.ends_with("/git/trees")).unwrap();
+        let content = tree_request.body.as_json().unwrap().to_string();
+        assert!(content.contains("fresh-home")); assert!(!content.contains("<h1>home</h1>"));
+        assert!(!requests.iter().any(|r| r.url.ends_with("/heads/main")));
+        assert_eq!(parse_kind("github_pages").unwrap(), TargetKind::GithubPages);
+        assert_eq!(kind_label(TargetKind::GithubPages), "GitHub Pages");
+    }
+
+    #[test]
+    fn managed_project_without_a_current_build_does_not_reuse_stale_legacy_dist() {
+        let dir = project(); std::fs::create_dir_all(dir.path().join("site")).unwrap();
+        std::fs::write(dir.path().join("site/package.json"), "{}").unwrap();
+        assert!(read_payloads(&dist_of(dir.path())).is_err());
     }
 
     #[test]

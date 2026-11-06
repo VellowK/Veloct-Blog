@@ -54,6 +54,8 @@ pub struct SaveTargetRequest {
     #[serde(default = "default_true")]
     pub enabled: bool,
     #[serde(default)]
+    pub account_id: Option<String>,
+    #[serde(default)]
     pub project: Option<String>,
     #[serde(default)]
     pub works_project: Option<String>,
@@ -77,6 +79,7 @@ pub fn save_deploy_target(
         id,
         kind,
         enabled,
+        account_id,
         project,
         works_project,
         works_origin,
@@ -95,6 +98,9 @@ pub fn save_deploy_target(
         id: id.clone(),
         kind: parsed,
         enabled,
+        account_id: account_id
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty()),
         project: project
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty()),

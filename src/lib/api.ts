@@ -524,6 +524,8 @@ export interface TargetView {
   enabled: boolean;
   /** Whether this kind needs the user to upload by hand (ADR-0012, section 14.11). */
   manual: boolean;
+  /** The Cloudflare account id, kept apart from the project name (section 14.2). */
+  account_id: string | null;
   project: string | null;
   works_project: string | null;
   works_origin: string | null;
@@ -1189,6 +1191,7 @@ export const api = {
     kind: string;
     enabled: boolean;
     /** `undefined` is allowed explicitly, because `exactOptionalPropertyTypes` is on. */
+    accountId?: string | undefined;
     project?: string | undefined;
     worksProject?: string | undefined;
     worksOrigin?: string | undefined;
@@ -1202,6 +1205,7 @@ export const api = {
         id: options.id,
         kind: options.kind,
         enabled: options.enabled,
+        account_id: options.accountId ?? null,
         project: options.project ?? null,
         works_project: options.worksProject ?? null,
         works_origin: options.worksOrigin ?? null,

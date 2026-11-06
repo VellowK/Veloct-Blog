@@ -2,21 +2,18 @@
 // The left sidebar.
 //
 // handoff.md section 6.5: collapsible; when collapsed it keeps the system navigation icons, and
-// when expanded it shows the personal card, bio, username, social entries and the system
-// navigation.
+// when expanded it shows the personal card, bio, username and system navigation.
+// Contact details belong to the homepage, not the sidebar.
 //
 // The collapsed/expanded preference is stored in `localStorage` and applied by an inline script
 // BEFORE the first paint, so a returning visitor does not see the sidebar animate from the wrong
 // state on every navigation. That script is deliberately tiny and inline for that reason.
 
 import { readNavigation, readSiteConfig } from '../lib/site-config.mjs';
-import { findSocialPlatform } from '../lib/social-platforms';
-import SocialIcon from './SocialIcon.astro';
 
 const site = readSiteConfig();
 const nav = readNavigation();
 
-const social = site.social ?? [];
 const avatar = site.author?.avatar ?? '';
 const name = site.author?.name || site.name;
 const bio = site.author?.bio ?? '';
@@ -95,34 +92,6 @@ function isActive(href: string) {
     </ul>
   </nav>
 
-  {social.length > 0 && (
-    <div class="flex flex-wrap gap-2 border-t border-ink-800 p-3" data-sidebar-expanded-only>
-      {social.map((entry) => {
-        // The label is the user's own when they wrote one, and the platform's ordinary name when
-        // they only picked a platform. A contact with neither keeps whatever it has, so an entry the
-        // catalogue does not know is still rendered rather than silently dropped.
-        const name = entry.label || findSocialPlatform(entry.icon)?.label || '';
-        const text = `${name}${entry.id ? `: ${entry.id}` : ''}`;
-        return entry.url ? (
-          <a
-            href={entry.url}
-            class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-ink-400 hover:bg-ink-850 hover:text-accent-400"
-            rel="me noopener noreferrer"
-            target="_blank"
-            title={text}
-          >
-            <SocialIcon name={entry.icon} />
-            <span>{text}</span>
-          </a>
-        ) : (
-          <span class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-ink-400" title={text}>
-            <SocialIcon name={entry.icon} />
-            <span>{text}</span>
-          </span>
-        );
-      })}
-    </div>
-  )}
 </aside>
 
 <script>

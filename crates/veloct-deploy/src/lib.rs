@@ -24,6 +24,8 @@
 #![forbid(unsafe_code)]
 
 pub mod adapter;
+pub mod github_pages;
+pub use github_pages::GitHubPagesAdapter;
 pub mod edgeone;
 pub use edgeone::EdgeOnePagesAdapter;
 pub mod pipeline;

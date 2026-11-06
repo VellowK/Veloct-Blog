@@ -628,8 +628,10 @@ mod tests {
     fn the_page_transition_round_trips_through_the_settings_file() {
         let dir = tempfile::tempdir().unwrap();
         let service = SiteSettingsService::new(dir.path());
-        let mut settings = SiteSettings::default();
-        settings.page_transition = PageTransition::Dissolve;
+        let settings = SiteSettings {
+            page_transition: PageTransition::Dissolve,
+            ..SiteSettings::default()
+        };
         let saved = service.save(settings, None).unwrap();
         assert_eq!(service.read().unwrap().settings.page_transition, PageTransition::Dissolve);
         let value: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join("data/site.json")).unwrap()).unwrap();

@@ -5292,6 +5292,7 @@ dependencies = [
 name = "veloct-deploy"
 version = "1.0.1"
 dependencies = [
+ "base64 0.22.1",
  "hex",
  "hmac 0.12.1",
  "rusqlite",

@@ -16,6 +16,35 @@ export function validateEdgeOneProjects(project: string, worksProject: string): 
   return null;
 }
 
+export function validateCloudflareTarget(accountId: string, project: string, worksProject = ''): string | null {
+  // The Pages API path is /accounts/{account id}/pages/projects/{project name}. One value for both
+  // is what made a real deployment answer HTTP 404/10404, so each is checked on its own.
+  if (!/^[0-9a-f]{32}$/i.test(accountId.trim())) {
+    return 'Cloudflare 需要 32 位十六进制的账号 ID（控制台右侧 API 区域可复制），不能填项目名。';
+  }
+  const validProject = (value: string) => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,56}[A-Za-z0-9])?$/.test(value);
+  if (!validProject(project.trim())) {
+    return 'Cloudflare 需要项目名称（Workers & Pages 项目列表），不是账号 ID 或网址。';
+  }
+  if (worksProject.trim() && !validProject(worksProject.trim())) {
+    return 'Cloudflare 作品站需要有效的项目名称。';
+  }
+  if (worksProject.trim() && project.trim() === worksProject.trim()) {
+    return '主站与作品站必须使用不同的 Cloudflare 项目，避免互相覆盖。';
+  }
+  return null;
+}
+
+export function validateGitHubPagesRepository(project: string, worksProject = '', worksOrigin = ''): string | null {
+  const [owner, repo, extra] = project.trim().split('/');
+  if (!owner || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(owner)
+      || extra !== undefined || repo?.toLowerCase() !== `${owner.toLowerCase()}.github.io`) {
+    return 'GitHub Pages 仓库格式为 用户名/用户名.github.io；暂不支持仓库子路径站点。';
+  }
+  if (worksProject.trim() || worksOrigin.trim()) return 'GitHub Pages 自动目标当前仅部署主站；作品站请使用独立部署目标。';
+  return null;
+}
+
 export function deployOutcomeNotice(outcome: DeployOutcomeView): string {
   if (outcome.targets.length === 0) return '未推送任何目标：请检查部署开关和目标配置。';
   if (outcome.all_succeeded) return '所有已启用目标部署成功。';

@@ -1,8 +1,12 @@
 # 下一位 AI：从这里接手
 
-> 最新轮次：2026-10-19，用户授权公开源码并选择 GPL-3.0。当前源码分支为 `master`；旧默认 `main` 只有初始说明/AGPL 许可，保留但不作为产品入口。完善面向用户与贡献者的 [README](<README.md>)、[GPL-3.0-only 许可](<LICENSE>) 及 manifest 元数据，公开前审查全部远端分支与标签历史。本轮不改产品逻辑、不替换已发布二进制或标签。1.0.1 的 UI274/22files、九套浏览器及 Rust1576/0failed/17ignored 等为前次发布证据；未安装、未写用户博客或部署云站点。
+> 最新产品轮次：修复用户实机报告的 Cloudflare 自动部署 404/10404。原因是表单一个值同时充当账号 ID 和项目名；现已拆成独立的「Cloudflare 账号 ID」（32 位十六进制）与「主站项目名称」两栏，分别校验，作品子目标改为向「作品项目」推送而不再指回主站项目。已有单元/表单/双宽度浏览器回归，仍未对真实账号跑通端到端上传，也未打包。
+>
+> 前轮：GitHub Pages 自动部署（`github_pages` 目标，仅显式点击部署，独立 `gh-pages` 分支）。真实主站产物为 `site/dist/site`。详见 [GitHub Pages 指南](<docs/guides/github-pages.md>)；1.0.1 安装包未更新，未做真实账户部署。
+>
+> 更前：2026-10-19 用户授权公开源码并选择 GPL-3.0。当前源码分支为 `master`；旧默认 `main` 只有初始说明/AGPL 许可，保留但不作为产品入口。完善 [README](<README.md>)、[GPL-3.0-only 许可](<LICENSE>) 及 manifest 元数据，公开前审查全部远端分支与标签历史。1.0.1 的 UI274/22files、九套浏览器及 Rust1576/0failed/17ignored 等为前次发布证据；未安装、未写用户博客或部署云站点。
 
-**前次产品轮次为 1.0.1 发版，包含已完成的 UI 重构与此前修复；本次仅源码公开与许可整理。** 后台标题、卡片、表单、空态、设置导航和滚动层级统一；业务确认、单栏编辑器与真实站点预览保持原语义。桌面/Tauri/Rust/npm根版本同步，第三方依赖保持不变。最新产物信息见第6节，旧轮次数据仅作历史。
+**当前开发版含 GitHub Pages 自动部署；前次正式产品版本仍为 1.0.1，包含已完成的 UI 重构与此前修复。** 后台标题、卡片、表单、空态、设置导航和滚动层级统一；业务确认、单栏编辑器与真实站点预览保持原语义。桌面/Tauri/Rust/npm根版本同步，第三方依赖保持不变。最新产物信息见第6节，旧轮次数据仅作历史。
 
 **下一个 AI 的第一步**：读本文件与[当前产品要求](<PROCESSING.md>)，检查工作树；向用户确认下一项具体任务。不要继续旧任务、自动修 ISSUE、上传、安装、提交或发布。
 
@@ -49,6 +53,7 @@
 | 编辑与本文资源栏 / 预览入口 | [App.tsx](<src/App.tsx>)、[Editor.tsx](<src/Editor.tsx>)、[DocumentResourcePanel.tsx](<src/DocumentResourcePanel.tsx>)、[documentResources.ts](<src/lib/documentResources.ts>)、[PreviewPanel.tsx](<src/PreviewPanel.tsx>) |
 | 文件选择/通知/上一页 | [AttachmentFilePicker.tsx](<src/AttachmentFilePicker.tsx>) / [Notifications.tsx](<src/components/Notifications.tsx>) / [navigationHistory.ts](<src/lib/navigationHistory.ts>)；[五项浏览器回归](<scripts/verify-five-ui.mjs>)；原生预览/字节导入在[附件命令](<src-tauri/src/attachments.rs>) |
 | S3/R2 策略 | [S3ConfigFields.tsx](<src/S3ConfigFields.tsx>) / [s3Form.ts](<src/lib/s3Form.ts>) → [附件命令](<src-tauri/src/attachments.rs>) → [s3_policy.rs](<crates/veloct-attach/src/s3_policy.rs>) / [S3 adapter](<crates/veloct-attach/src/s3.rs>) / [事务](<crates/veloct-attach/src/transaction.rs>)；共享 [S3 client](<crates/veloct-s3/src/client.rs>) 只新增显式条件PUT，备份旧路径不变 |
+| GitHub Pages 自动主站部署 | [面板](<src/DeployPanel.tsx>) / [表单校验](<src/lib/deployForm.ts>) → [app 部署及实际产物根](<crates/veloct-app/src/deploy.rs>) → [Git Database / Pages 适配器](<crates/veloct-deploy/src/github_pages.rs>)；[离线测试](<crates/veloct-deploy/src/github_pages/tests.rs>) / [Edge 浏览器](<scripts/verify-github-pages-deploy.mjs>)；源码版与 1.0.1 手动方案见 [指南](<docs/guides/github-pages.md>) |
 | EdgeOne 显式直传 | [DeployPanel.tsx](<src/DeployPanel.tsx>)、[deployForm.ts](<src/lib/deployForm.ts>) → [部署命令](<src-tauri/src/deploy.rs>) → [app 部署](<crates/veloct-app/src/deploy.rs>) / [EdgeOne adapter](<crates/veloct-deploy/src/edgeone.rs>)；官方协议来源见 [upstream](<docs/spec/03-upstream-facts.md#edgeone-direct-upload-protocol-verified-2026-10-17>) |
 | 接线核验 | [api.ts](<src/lib/api.ts>) → [Tauri 命令](<src-tauri/src/commands.rs>) / [注册入口](<src-tauri/src/lib.rs>) → app/domain → 真相源 |
 
@@ -67,6 +72,7 @@
 |---|---|
 | UI（1.0.1发布复核） | 274 tests / 22files，TS/Vite218modules通过；新版本/依赖锁完整性测试3项，保留既有大包警告 |
 | 真实浏览器（本轮） | 全后台、五项界面、首页图片、本文资源、编辑器、站点设置、菜单选择器、S3、EdgeOne共九套均1440/1024通过，无JS错误；IPC/云端/文件为隔离fixture，不是云账户或装机联调 |
+| GitHub Pages（2026-10-24，源码版） | UI277/22files、TS/Vite生产构建通过；GitHub Pages与EdgeOne两套生产Edge1440/1024通过；HTTP/IPC均fixture，无真实账户部署。完整串行workspace1588 passed / 0 failed / 17 ignored / 47targets，deploy115 / app206+1ignored；部署严格clippy与标准workspace通过。全workspace严格clippy仍有既有site-settings警告；首次全量安装取消测试失败、随后单项/完整重跑通过，未改终止实现，不声称根治。没有本轮新功能安装包，1.0.1原发布文件不变 |
 | Rust（1.0.1发布复核） | 关闭增量缓存完整串行workspace1576 passed / 0 failed / 17 ignored / 47targets；clippy退出0，仅既有site-settings警告。进程树和安装取消本次均通过；前轮1575/1failed及单项失败保留为历史，未改终止代码，不宣称不稳定性已根治 |
 | 打包（1.0.1发布复核） | 修正模板锁文件后重新prepare并重打，最终installer退出0/release1分40秒；独立EXE补签后两项Valid，版本均1.0.1，sidecar与fresh build一致；无安装/卸载验收 |
 | GitHub 真实网络（前一轮） | 同一公开账号的生产 Rust 客户端修复前HTTP500、修复后371天；显式运行ignored测试通过，不写用户项目，不是新安装包UI装机证明 |
