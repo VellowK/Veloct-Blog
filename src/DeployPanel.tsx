@@ -26,7 +26,7 @@ import {
   type TargetResultView,
 } from './lib/api';
 
-import { deployFormKind, deployOutcomeNotice, isEdgeOneKind, validateCloudflareTarget, validateEdgeOneProjects, validateGitHubPagesRepository } from './lib/deployForm';
+import { deployFormKind, deployOutcomeNotice, isEdgeOneKind, missingCloudflareProjects, validateCloudflareTarget, validateEdgeOneProjects, validateGitHubPagesRepository } from './lib/deployForm';
 
 const KIND_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'github_pages', label: 'GitHub Pages（自动部署主站）' },
@@ -89,6 +89,8 @@ export default function DeployPanel({ enabled }: { enabled: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Projects Cloudflare said do not exist; creating them needs an explicit confirmation. */
+  const [missingProjects, setMissingProjects] = useState<string[]>([]);
 
   const [id, setId] = useState('');
   const [kind, setKind] = useState('cloudflare_pages');
@@ -162,8 +164,10 @@ export default function DeployPanel({ enabled }: { enabled: boolean }) {
               // A deploy does NOT build: it pushes the existing dist, so section 14.13's fingerprint still
               // describes the bytes being pushed.
               setOutcome(null);
+              setMissingProjects([]);
               const result = await api.deployNow();
               setOutcome(result);
+              setMissingProjects(missingCloudflareProjects(result));
               return deployOutcomeNotice(result);
             }, '')
           }
@@ -200,6 +204,39 @@ export default function DeployPanel({ enabled }: { enabled: boolean }) {
             {/* Section 15.2: the SEO push is a separate task and its state is its own. */}
             SEO 推送:{outcome.seo_state === 'not_requested' ? '未请求' : outcome.seo_state}
           </p>
+        </Card>
+      )}
+
+      {missingProjects.length > 0 && (
+        <Card
+          className="deploy-create-project"
+          title="Cloudflare 上没有这个项目"
+          description={`缺少 ${missingProjects.join('、')}。确认后会先在账号里创建项目，再推送本次构建。`}
+        >
+          <p className="muted">
+            创建是账号级操作，会出现在 Cloudflare 控制台的 Workers &amp; Pages 列表里。不确认就不会创建任何东西。
+          </p>
+          <div className="row">
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  setOutcome(null);
+                  const result = await api.deployNow(undefined, { createMissingProjects: true });
+                  setOutcome(result);
+                  setMissingProjects(missingCloudflareProjects(result));
+                  return deployOutcomeNotice(result);
+                }, '')
+              }
+            >
+              创建并部署
+            </button>
+            <button type="button" disabled={busy} onClick={() => setMissingProjects([])}>
+              取消
+            </button>
+          </div>
         </Card>
       )}
 

@@ -166,10 +166,14 @@ pub fn set_deploy_enabled(state: State<'_, AppState>, enabled: bool) -> Result<(
 ///
 /// A SEPARATE step from publishing, because §14.13's re-send works from an existing `dist/`. The command
 /// refuses when there is no build rather than building one.
+///
+/// `create_missing_projects` is true only when the window asked the user about a Cloudflare project the
+/// account does not have and they confirmed. It is not a default: creating infrastructure is a decision.
 #[tauri::command]
 pub async fn deploy_now(
     state: State<'_, AppState>,
     release_id: Option<String>,
+    create_missing_projects: Option<bool>,
 ) -> Result<DeployOutcomeView, CommandError> {
     let project = state.project()?;
     // ZIP creation, upload and status polling must not block the WebView command thread.
@@ -188,12 +192,21 @@ pub async fn deploy_now(
             }
         };
 
-        let outcome = veloct_app::deploy(
-            project.root.as_path(),
-            &release_id,
-            &crate::credentials::get_or_none,
-            &clock,
-        )?;
+        let outcome = if create_missing_projects.unwrap_or(false) {
+            veloct_app::deploy_creating_missing_projects(
+                project.root.as_path(),
+                &release_id,
+                &crate::credentials::get_or_none,
+                &clock,
+            )?
+        } else {
+            veloct_app::deploy(
+                project.root.as_path(),
+                &release_id,
+                &crate::credentials::get_or_none,
+                &clock,
+            )?
+        };
 
         let _ = project.log(
             if outcome.all_succeeded {

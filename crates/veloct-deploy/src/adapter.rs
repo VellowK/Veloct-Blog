@@ -359,7 +359,17 @@ pub struct CloudflarePagesAdapter {
     /// How long to wait between deployment status polls, and how many to make.
     poll_interval: std::time::Duration,
     poll_limit: usize,
+    /// Whether a missing Pages project may be created. Off by default: creating infrastructure is a
+    /// decision the user makes in the window, and a deploy that silently created projects would act
+    /// on an account without being asked.
+    create_missing_project: bool,
 }
+
+/// A stable, machine-readable prefix on the "this project does not exist" error.
+///
+/// The window cannot inspect a prose message safely, but it can find this marker and offer to
+/// create the project. The marker is server-side text, so it survives the orchestrator's wrapping.
+pub const CLOUDFLARE_PROJECT_MISSING: &str = "cloudflare-project-missing:";
 
 /// A Cloudflare account id is 32 hexadecimal characters.
 ///
@@ -403,7 +413,16 @@ impl CloudflarePagesAdapter {
             client,
             poll_interval: std::time::Duration::from_secs(2),
             poll_limit: 45,
+            create_missing_project: false,
         }
+    }
+
+    /// Allow this deploy to create the Pages project when the account does not have it.
+    ///
+    /// Only the explicit "create and deploy" confirmation in the window turns this on.
+    pub fn allowing_project_creation(mut self) -> Self {
+        self.create_missing_project = true;
+        self
     }
 
     /// Tests drive a fake client and must not sleep between polls.
@@ -527,17 +546,47 @@ impl CloudflarePagesAdapter {
 
     /// A short-lived token that authorizes the asset upload endpoints.
     fn upload_token(&self, sub_target: SubTarget) -> Result<String> {
+        let token = self.request_upload_token(sub_target)?;
+        if let Some(token) = token {
+            return Ok(token);
+        }
+        // The project does not exist yet. Only the explicit confirmation in the window sets this,
+        // and only then is it created — creating infrastructure is never a silent side effect.
+        if !self.create_missing_project {
+            let project = self.project_for(sub_target)?;
+            return Err(self.fail(
+                sub_target,
+                format!(
+                    "{CLOUDFLARE_PROJECT_MISSING}{project}|Cloudflare 账号里没有名为 {project} 的 Pages \
+                     项目（错误码 8000007）。确认后会先创建这个项目，再推送本次构建。"
+                ),
+            ));
+        }
+        self.create_project(sub_target)?;
+        self.request_upload_token(sub_target)?.ok_or_else(|| {
+            self.fail(
+                sub_target,
+                "Cloudflare 项目已创建，但仍然拒绝签发上传令牌。请到控制台确认项目状态。",
+            )
+        })
+    }
+
+    /// `Ok(None)` means the project is missing rather than the request having failed.
+    fn request_upload_token(&self, sub_target: SubTarget) -> Result<Option<String>> {
         let request = HttpRequest::get(format!("{}/upload-token", self.base(sub_target)?))
             .bearer(&self.token)
             .timeout(REQUEST_TIMEOUT);
         let response = self.client.execute(request)?;
         if !response.is_success() {
+            let body = response.text();
+            if response.status == 404 && body.contains("8000007") {
+                return Ok(None);
+            }
             return Err(self.fail(
                 sub_target,
                 format!(
                     "Cloudflare 拒绝签发上传令牌（HTTP {}）：{}",
-                    response.status,
-                    response.text()
+                    response.status, body
                 ),
             ));
         }
@@ -548,8 +597,35 @@ impl CloudflarePagesAdapter {
             .get("result")
             .and_then(|result| result.get("jwt"))
             .and_then(|jwt| jwt.as_str())
-            .map(str::to_string)
+            .map(|jwt| Some(jwt.to_string()))
             .ok_or_else(|| self.fail(sub_target, "Cloudflare 上传令牌的响应里没有 jwt"))
+    }
+
+    /// Create the Pages project the payload names, so a first deploy does not need the console.
+    ///
+    /// `production_branch` is what the console would default to; a 409 means somebody else already
+    /// created it, which is the state this call wanted.
+    fn create_project(&self, sub_target: SubTarget) -> Result<()> {
+        let project = self.project_for(sub_target)?;
+        let request = HttpRequest::post(format!(
+            "{CLOUDFLARE_API}/accounts/{}/pages/projects",
+            self.account_id()?
+        ))
+        .bearer(&self.token)
+        .json(serde_json::json!({ "name": project, "production_branch": "main" }))
+        .timeout(REQUEST_TIMEOUT);
+        let response = self.client.execute(request)?;
+        if response.is_success() || response.status == 409 {
+            return Ok(());
+        }
+        Err(self.fail(
+            sub_target,
+            format!(
+                "Cloudflare 创建项目 {project} 失败（HTTP {}）：{}",
+                response.status,
+                response.text()
+            ),
+        ))
     }
 
     /// Which asset keys the project does not have yet.
@@ -1138,6 +1214,98 @@ mod tests {
             std::sync::Arc::new(client.clone()),
         )
         .fast_polling()
+    }
+
+    #[test]
+    fn a_missing_project_is_reported_with_a_marker_and_never_created_unasked() {
+        // Creating a Pages project is an account-level side effect, so the default deploy stops and
+        // names the project instead of creating it.
+        let dir = TempDir::new().unwrap();
+        write_root(dir.path(), &[("index.html", "<html>")]);
+        let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
+
+        let client = FakeHttpClient::new().on_method_and_url(
+            HttpMethod::Get,
+            "/upload-token",
+            404,
+            r#"{"result":null,"success":false,"errors":[{"code":8000007,"message":"Project not found. The specified project name does not match any of your existing projects."}]}"#,
+        );
+        let error = cloudflare_adapter(&client).push(&payload).unwrap_err().to_string();
+
+        assert!(error.contains(CLOUDFLARE_PROJECT_MISSING), "{error}");
+        assert!(error.contains("my-site"), "{error}");
+        let calls = client.recorded();
+        assert_eq!(calls.len(), 1, "the deploy stops before touching the project");
+        assert!(
+            calls.iter().all(|call| !call.url.ends_with("/pages/projects")),
+            "no project may be created without confirmation"
+        );
+    }
+
+    #[test]
+    fn a_confirmed_missing_project_is_created_and_then_deployed() {
+        let dir = TempDir::new().unwrap();
+        write_root(dir.path(), &[("index.html", "<html>")]);
+        let payload = PushPayload::read(SubTarget::Main, dir.path()).unwrap();
+        let key = CloudflarePagesAdapter::asset_key(&payload.files[0]);
+
+        let client = FakeHttpClient::new()
+            .on_method_and_url(
+                HttpMethod::Get,
+                "/upload-token",
+                404,
+                r#"{"success":false,"errors":[{"code":8000007,"message":"Project not found."}]}"#,
+            )
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/projects",
+                201,
+                r#"{"result":{"name":"my-site"}}"#,
+            )
+            .on_method_and_url(
+                HttpMethod::Get,
+                "/upload-token",
+                200,
+                r#"{"result":{"jwt":"upload-jwt"}}"#,
+            )
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/check-missing",
+                200,
+                format!(r#"{{"result":["{key}"]}}"#),
+            )
+            .on_method_and_url(
+                HttpMethod::Post,
+                "/pages/assets/upload",
+                200,
+                r#"{"success":true}"#,
+            )
+            .on_method_and_url(HttpMethod::Post, "/deployments", 200, DEPLOYMENT_CREATED)
+            .on_method_and_url(HttpMethod::Get, "/deployments/", 200, DEPLOYMENT_POLLED);
+
+        let adapter = CloudflarePagesAdapter::new(
+            frozen(TargetKind::CloudflarePages, "my-site"),
+            "token",
+            std::sync::Arc::new(client.clone()),
+        )
+        .allowing_project_creation()
+        .fast_polling();
+        let outcome = adapter.push(&payload).unwrap();
+        assert_eq!(outcome.url.as_deref(), Some("https://my-site.pages.dev"));
+
+        let create = client
+            .recorded()
+            .into_iter()
+            .find(|call| call.url.ends_with("/accounts/0123456789abcdef0123456789abcdef/pages/projects"))
+            .expect("the confirmed run creates the project");
+        assert_eq!(create.method, HttpMethod::Post);
+        match &create.body {
+            HttpBody::Json(value) => {
+                assert_eq!(value["name"].as_str(), Some("my-site"));
+                assert_eq!(value["production_branch"].as_str(), Some("main"));
+            }
+            other => panic!("creating a project must send JSON, got {other:?}"),
+        }
     }
 
     #[test]

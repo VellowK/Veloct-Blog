@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { DeployOutcomeView } from '../src/lib/api';
-import { deployFormKind, deployOutcomeNotice, isEdgeOneKind, validateCloudflareTarget, validateEdgeOneProjects, validateGitHubPagesRepository } from '../src/lib/deployForm';
+import type { DeployOutcomeView, TargetResultView } from '../src/lib/api';
+import { deployFormKind, deployOutcomeNotice, isEdgeOneKind, missingCloudflareProjects, validateCloudflareTarget, validateEdgeOneProjects, validateGitHubPagesRepository } from '../src/lib/deployForm';
 
 const outcome: DeployOutcomeView = {
   release_id: 'fixture-release', targets: [], all_succeeded: false, needing_attention: [],
@@ -30,6 +30,33 @@ describe('Cloudflare deployment form', () => {
     expect(validateCloudflareTarget(account, 'https://my-site.pages.dev')).toContain('项目名称');
     expect(validateCloudflareTarget(account, 'my-site', 'my-site')).toContain('不同的');
     expect(validateCloudflareTarget(account, 'my-site', 'my-works')).toBeNull();
+  });
+  it('finds the projects the account does not have, so the window can offer to create them', () => {
+    const failed: TargetResultView = {
+      target_id: 'cf', kind: 'cloudflare_pages', status: 'failed', main_status: 'failed',
+      main_detail: 'deployment failed for cloudflare/main: cloudflare-project-missing:my-site|Cloudflare 账号里没有名为 my-site 的 Pages 项目（错误码 8000007）。',
+      works_status: 'failed',
+      works_detail: 'deployment failed for cloudflare/works: cloudflare-project-missing:my-works|Cloudflare 账号里没有名为 my-works 的 Pages 项目。',
+      needs_attention: true, works_origin: null,
+    };
+    const outcome: DeployOutcomeView = {
+      release_id: 'r',
+      all_succeeded: false,
+      needing_attention: ['cf'],
+      pushed_files: 0,
+      started_at: '',
+      finished_at: null,
+      seo_state: 'not_requested',
+      targets: [failed],
+    };
+    expect(missingCloudflareProjects(outcome)).toEqual(['my-site', 'my-works']);
+    // An ordinary failure names no project, so no create prompt may appear.
+    const other: DeployOutcomeView = {
+      ...outcome,
+      targets: [{ ...failed, main_detail: 'HTTP 500', works_detail: null }],
+    };
+    expect(missingCloudflareProjects(other)).toEqual([]);
+    expect(deployOutcomeNotice(outcome)).toContain('确认创建');
   });
 });
 

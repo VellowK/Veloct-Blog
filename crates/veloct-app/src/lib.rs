@@ -40,9 +40,10 @@ pub use backup::{
     DEFAULT_RETENTION, prune_older_than,
 };
 pub use deploy::{
-    deploy, deploy_with_client, dist_decision, dist_of, is_manual, kind_label, parse_kind,
-    read_payloads, resendable_sub_targets, status_name, CredentialLookup, DeployOutcomeView,
-    StoredTarget, TargetListView, TargetList, TargetResultView, TargetView, TARGETS_FILE,
+    deploy, deploy_creating_missing_projects, deploy_with_client, dist_decision, dist_of, is_manual,
+    kind_label, parse_kind, read_payloads, resendable_sub_targets, status_name, CredentialLookup,
+    DeployOutcomeView, StoredTarget, TargetListView, TargetList, TargetResultView, TargetView,
+    TARGETS_FILE,
 };
 pub use autobackup::{
     cloud_retention_from_settings, commit_sha_of, idle_seconds_from_settings,

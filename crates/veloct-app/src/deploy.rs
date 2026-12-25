@@ -232,6 +232,7 @@ fn with_adapters<R>(
     targets: &[StoredTarget],
     credentials: CredentialLookup<'_>,
     client: &dyn HttpClient,
+    create_missing_projects: bool,
     use_adapters: impl FnOnce(&[FrozenTarget], &BTreeMap<String, TargetAdapters>) -> R,
 ) -> R {
     let mut frozen = Vec::new();
@@ -262,13 +263,21 @@ fn with_adapters<R>(
                 // request when either is missing, instead of building a URL that cannot resolve.
                 let token = config.credential_ref.as_deref().and_then(credentials);
                 match (token, shared.clone()) {
-                    (Some(token), Some(shared)) => Some(Box::new(CloudflarePagesAdapter::new(
-                        target.clone(),
-                        token,
-                        // The adapter OWNS a share of the client, because a `Box<dyn DeployAdapter>` is
-                        // `'static` and could not hold a borrow.
-                        shared,
-                    ))),
+                    (Some(token), Some(shared)) => {
+                        let adapter = CloudflarePagesAdapter::new(
+                            target.clone(),
+                            token,
+                            // The adapter OWNS a share of the client, because a `Box<dyn DeployAdapter>` is
+                            // `'static` and could not hold a borrow.
+                            shared,
+                        );
+                        // Creating a missing project is a user decision, so it is opt-in per deploy.
+                        Some(Box::new(if create_missing_projects {
+                            adapter.allowing_project_creation()
+                        } else {
+                            adapter
+                        }) as Box<dyn DeployAdapter>)
+                    }
                     // No credential, or a client that cannot be shared: no adapter, so the orchestrator
                     // skips the target with a reason rather than attempting a request that cannot work.
                     _ => None,
@@ -304,11 +313,16 @@ fn with_adapters<R>(
                         // can never be published over the main project.
                         match (token, shared.clone()) {
                             (Some(token), Some(works_shared)) => {
-                                Some(Box::new(CloudflarePagesAdapter::new(
+                                let adapter = CloudflarePagesAdapter::new(
                                     target.clone(),
                                     token,
                                     works_shared,
-                                )) as Box<dyn DeployAdapter>)
+                                );
+                                Some(Box::new(if create_missing_projects {
+                                    adapter.allowing_project_creation()
+                                } else {
+                                    adapter
+                                }) as Box<dyn DeployAdapter>)
                             }
                             _ => None,
                         }
@@ -378,7 +392,30 @@ pub fn deploy(
     let client = veloct_core::http::ReqwestHttpClient::without_redirects(
         std::time::Duration::from_secs(300),
     )?;
-    deploy_with_client(project_root, release_id, credentials, &client, clock)
+    deploy_with_client_options(
+        project_root,
+        release_id,
+        credentials,
+        &client,
+        clock,
+        false,
+    )
+}
+
+/// Deploy, allowing Cloudflare to create a missing Pages project.
+///
+/// Only the window's explicit 「创建并部署」 confirmation reaches this; every other path uses
+/// [`deploy`], so nothing creates infrastructure without being asked.
+pub fn deploy_creating_missing_projects(
+    project_root: &Path,
+    release_id: &str,
+    credentials: CredentialLookup<'_>,
+    clock: &dyn Clock,
+) -> Result<DeployOutcomeView> {
+    let client = veloct_core::http::ReqwestHttpClient::without_redirects(
+        std::time::Duration::from_secs(300),
+    )?;
+    deploy_with_client_options(project_root, release_id, credentials, &client, clock, true)
 }
 
 /// Deploy with an injected client, so the whole path is testable without a network.
@@ -388,6 +425,21 @@ pub fn deploy_with_client(
     credentials: CredentialLookup<'_>,
     client: &dyn HttpClient,
     clock: &dyn Clock,
+) -> Result<DeployOutcomeView> {
+    deploy_with_client_options(project_root, release_id, credentials, client, clock, false)
+}
+
+/// Deploy with an injected client, optionally allowing a missing Cloudflare project to be created.
+///
+/// `create_missing_projects` is only ever true after the window asked the user and they confirmed;
+/// the plain [`deploy_with_client`] keeps the conservative behaviour for every other caller.
+pub fn deploy_with_client_options(
+    project_root: &Path,
+    release_id: &str,
+    credentials: CredentialLookup<'_>,
+    client: &dyn HttpClient,
+    clock: &dyn Clock,
+    create_missing_projects: bool,
 ) -> Result<DeployOutcomeView> {
     let list = TargetList::read(project_root)?;
 
@@ -420,9 +472,13 @@ pub fn deploy_with_client(
 
     let now = veloct_core::clock::format_rfc3339(clock.now());
     // The adapters are built AND consumed inside this call, so a borrowing adapter never has to be returned.
-    let result = with_adapters(&enabled, credentials, client, |frozen, adapters| {
-        Orchestrator::publish(release_id, frozen, adapters, &payloads, &now)
-    })?;
+    let result = with_adapters(
+        &enabled,
+        credentials,
+        client,
+        create_missing_projects,
+        |frozen, adapters| Orchestrator::publish(release_id, frozen, adapters, &payloads, &now),
+    )?;
 
     let mut view = DeployOutcomeView::of(&result, pushed_files);
     // The KIND is filled in from the configuration, because the orchestrator works in frozen targets and the
@@ -869,6 +925,7 @@ mod tests {
             &[target("cf", TargetKind::CloudflarePages)],
             &|_| None,
             &client,
+            false,
             |frozen, adapters| {
                 assert_eq!(frozen.len(), 1, "the target is still known");
                 assert!(
@@ -891,6 +948,7 @@ mod tests {
                 Some("token-from-the-store".to_string())
             },
             &client,
+            false,
             |_frozen, adapters| {
                 assert_eq!(adapters.len(), 1);
             },
@@ -911,6 +969,7 @@ mod tests {
                 &[target("manual", kind)],
                 &|_| Some("unused".to_string()),
                 &client,
+                false,
                 |_frozen, adapters| {
                     assert_eq!(adapters.len(), 1, "{kind:?} gets an adapter");
                 },
@@ -932,6 +991,7 @@ mod tests {
             &[with_works],
             &|_| Some("token".to_string()),
             &client,
+            false,
             |_frozen, adapters| {
                 assert_eq!(adapters.len(), 1);
                 assert!(
@@ -1006,6 +1066,7 @@ mod tests {
             &[target("cf", TargetKind::CloudflarePages)],
             &|_| Some("token".to_string()),
             &client,
+            false,
             |_frozen, adapters| {
                 assert!(
                     adapters["cf"].works.is_none(),

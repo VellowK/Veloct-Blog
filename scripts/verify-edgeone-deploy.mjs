@@ -44,7 +44,12 @@ try {
         }
         if (cmd === 'deploy_now') {
           if (window.holdDeploy) await new Promise(resolve => { window.finishDeploy = resolve; });
+          if (window.missingProject && !args.createMissingProjects) {
+            // The real adapter's marker: the window must find it and offer to create the project.
+            return { release_id: 'release-fixture', pushed_files: 0, all_succeeded: false, needing_attention: ['cf'], started_at: '', finished_at: '', seo_state: 'not_requested', targets: [{ target_id: 'cf', kind: 'cloudflare_pages', status: 'failed', main_status: 'failed', main_detail: 'deployment failed for cloudflare/main: cloudflare-project-missing:my-site|Cloudflare 账号里没有名为 my-site 的 Pages 项目（错误码 8000007）。确认后会先创建这个项目，再推送本次构建。', works_status: 'skipped', works_detail: 'this target has no separate works target configured', needs_attention: true, works_origin: null }] };
+          }
           const failed = window.cloudFailure;
+          if (window.missingProject && args.createMissingProjects) window.createdProject = true;
           return { release_id: 'release-fixture', pushed_files: 12, all_succeeded: !failed, needing_attention: failed ? ['cn'] : [], started_at: '', finished_at: '', seo_state: 'not_requested', targets: targets.map((t, i) => ({ target_id: t.id, kind: t.kind, status: failed && i === 0 ? 'partial' : 'succeeded', main_status: 'succeeded', main_detail: 'Production confirmed', works_status: failed && i === 0 ? 'failed' : 'succeeded', works_detail: failed && i === 0 ? 'EdgeOne 部署未成功' : 'Production confirmed', works_origin: t.works_origin, needs_attention: failed && i === 0 })) };
         }
         return null;
@@ -137,8 +142,24 @@ try {
     await panel.getByText('需要重发的目标:cn', { exact: true }).waitFor();
     assert.equal(await page.locator('.toast').getByText('所有已启用目标部署成功。', { exact: true }).count(), 0);
     assert.equal((await calls('deploy_now')).length, 2);
+    // A missing Cloudflare project is announced, and creating it needs the explicit confirmation.
+    await page.evaluate(() => { window.cloudFailure = false; window.missingProject = true; });
+    await panel.getByRole('button', { name: '部署当前构建', exact: true }).click();
+    const createCard = panel.locator('.deploy-create-project');
+    await createCard.getByText('Cloudflare 上没有这个项目', { exact: true }).waitFor();
+    assert.match(await createCard.textContent(), /my-site/, 'the card names the missing project');
+    assert.equal((await calls('deploy_now')).length, 3);
+    await createCard.getByRole('button', { name: '取消', exact: true }).click();
+    await createCard.waitFor({ state: 'detached' });
+    assert.equal((await calls('deploy_now')).length, 3, 'cancelling creates nothing and deploys nothing');
+    await panel.getByRole('button', { name: '部署当前构建', exact: true }).click();
+    await panel.locator('.deploy-create-project').getByRole('button', { name: '创建并部署', exact: true }).click();
+    await page.locator('.toast--success').getByText('所有已启用目标部署成功。', { exact: true }).waitFor();
+    const confirmed = (await calls('deploy_now')).at(-1);
+    assert.equal(confirmed.args.createMissingProjects, true, 'only the confirmation allows creation');
+    assert.equal(await page.evaluate(() => window.createdProject), true);
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({ width, regionSelection: true, explicitDeployOnly: true, secretsNotRedisplayed: true, sameProjectRefused: true, allTargetsVisible: true, partialFailureHonest: true, asyncBusyControls: true, pageErrors: errors }));
+    console.log(JSON.stringify({ width, regionSelection: true, explicitDeployOnly: true, secretsNotRedisplayed: true, sameProjectRefused: true, allTargetsVisible: true, partialFailureHonest: true, asyncBusyControls: true, projectCreationConfirmed: true, pageErrors: errors }));
     await page.close();
   }
 } finally { await browser.close(); }

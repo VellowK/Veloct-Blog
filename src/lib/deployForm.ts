@@ -47,6 +47,36 @@ export function validateGitHubPagesRepository(project: string, worksProject = ''
 
 export function deployOutcomeNotice(outcome: DeployOutcomeView): string {
   if (outcome.targets.length === 0) return '未推送任何目标：请检查部署开关和目标配置。';
+  if (missingCloudflareProjects(outcome).length > 0) {
+    return 'Cloudflare 上没有配置的项目，确认创建后可以重试部署。';
+  }
   if (outcome.all_succeeded) return '所有已启用目标部署成功。';
   return '部署检查已结束，部分目标未成功或需要手动上传；请查看下方结果。';
+}
+
+/** The marker the Cloudflare adapter puts in front of a missing project's name. */
+const CLOUDFLARE_PROJECT_MISSING = 'cloudflare-project-missing:';
+
+/**
+ * The Cloudflare Pages projects this deploy says the account does not have.
+ *
+ * The adapter reports the missing project with a stable prefix instead of a bare sentence, so the
+ * window can offer to create exactly those projects rather than guessing from prose.
+ */
+export function missingCloudflareProjects(outcome: DeployOutcomeView): string[] {
+  const found = new Set<string>();
+  for (const target of outcome.targets) {
+    for (const detail of [target.main_detail, target.works_detail]) {
+      if (!detail) continue;
+      let index = detail.indexOf(CLOUDFLARE_PROJECT_MISSING);
+      while (index !== -1) {
+        const rest = detail.slice(index + CLOUDFLARE_PROJECT_MISSING.length);
+        const end = rest.search(/[|\s]/);
+        const name = (end === -1 ? rest : rest.slice(0, end)).trim();
+        if (name) found.add(name);
+        index = detail.indexOf(CLOUDFLARE_PROJECT_MISSING, index + CLOUDFLARE_PROJECT_MISSING.length);
+      }
+    }
+  }
+  return [...found];
 }

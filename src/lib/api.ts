@@ -1223,8 +1223,17 @@ export const api = {
    * A deploy does not build: section 14.13's re-send pushes an existing dist so the fingerprint that
    * authorised it still describes the bytes. Publishing first is the caller's job.
    */
-  deployNow: (releaseId?: string) =>
-    invoke<DeployOutcomeView>('deploy_now', { releaseId: releaseId ?? null }),
+  /**
+   * Deploy the current build.
+   *
+   * `createMissingProjects` is only true after the window asked about a Cloudflare project the
+   * account does not have and the user confirmed creating it.
+   */
+  deployNow: (releaseId?: string, options?: { createMissingProjects?: boolean }) =>
+    invoke<DeployOutcomeView>('deploy_now', {
+      releaseId: releaseId ?? null,
+      createMissingProjects: options?.createMissingProjects ?? false,
+    }),
 
   /** The sub-targets a deployment can re-send. */
   deployResendable: (releaseId?: string) =>
