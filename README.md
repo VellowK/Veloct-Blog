@@ -36,7 +36,7 @@ Veloct 当前以 **单用户、单站点** 为边界，不是多人协作 CMS，
 
 **签名说明**：1.0.1 发布文件的 Authenticode 校验通过，但使用的是维护者本机自签证书，并非公共受信代码签名。其他电脑可能出现未知发布者或 SmartScreen 提示；请核验下载来源和哈希后自行判断，不必为运行软件盲目信任证书或关闭系统防护。
 
-**验证边界**：1.0.1 发布前通过了 UI 274 项、串行 Rust 1576 项及九套生产浏览器回归（1440 / 1024 两种宽度）；Rust 另有 17 项忽略。浏览器使用隔离 fixture，不代表真实云账户、安装后 WebView 或此次安装 / 卸载均已验证。Windows 进程树取消测试有历史波动，详见 [已知问题](<ISSUE.md>)。目前没有提供 macOS / Linux 的已验证安装包。
+**验证边界**：1.0.1 发布前通过了 UI 274 项、串行 Rust 1576 项及九套生产浏览器回归（1440 / 1024 两种宽度）；Rust 另有 17 项忽略。浏览器使用隔离 fixture，不代表真实云账户、安装后 WebView 或此次安装 / 卸载均已验证。Windows 进程树取消测试有历史波动，详见 [项目看板](<BOARD.md>)。目前没有提供 macOS / Linux 的已验证安装包。
 
 ## 源码与项目目录
 
@@ -128,7 +128,7 @@ npm.cmd --prefix site run build
 npm.cmd --prefix site run verify
 ```
 
-生产 UI 的浏览器脚本使用本机 Playwright 与 Edge 验证环境，不是产品依赖；所需工具准备及确切验证范围见 [接手与验证说明](<NEXT_AI.md>)。不要将隔离 IPC / 云服务 fixture 的通过等同于真实账户上线。
+生产 UI 的浏览器脚本使用本机 Playwright 与 Edge 验证环境，不是产品依赖；所需工具准备及确切验证范围见 [项目看板](<BOARD.md>)。不要将隔离 IPC / 云服务 fixture 的通过等同于真实账户上线。
 
 ### 打包
 
@@ -147,10 +147,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -NoSign
 
 ## 文档
 
-- [1.0.1 发布说明](<RELEASE-1.0.1.md>)：此次版本改动及分发边界。
-- [更新记录](<UPDATE.md>) / [已知问题](<ISSUE.md>)：历史证据、当前限制与待验证项。
-- [架构](<docs/spec/00-architecture.md>) / [数据模型](<docs/spec/01-data-model.md>) / [测试矩阵](<docs/spec/02-test-matrix.md>)：实现约束与验证记录。
-- [开发交接](<NEXT_AI.md>) / [当前产品规则](<PROCESSING.md>) / [产品契约](<handoff.md>)：维护工作入口；历史条款以明确的后续需求修订为准。
+- [项目看板（Goal / Todo / Done）](<BOARD.md>)：当前目标、待办事项、已完成记录、核心产品契约与常用命令入口；历史旧文档与逐轮日志均可在 Git 历史中追溯。
+- [架构](<docs/spec/00-architecture.md>) / [数据模型](<docs/spec/01-data-model.md>) / [上游依赖与协议事实](<docs/spec/03-upstream-facts.md>)：实现约束、磁盘契约与依赖说明。
 - [部署到 Cloudflare Pages](<docs/guides/cloudflare-pages.md>)：从点击发布到绑定域名的完整步骤，含拖拽上传、wrangler 命令与常见故障。
 - [部署到 GitHub Pages](<docs/guides/github-pages.md>)：源码开发版的自动部署配置、最小 Token 权限与安全限制；也保留 1.0.1 的手动上传步骤。主站输出在 `<网站项目目录>/site/dist/site`，不是根目录的 `dist`。
 

@@ -1,0 +1,126 @@
+# Veloct 项目看板（BOARD.md）
+
+> 本文件是 Veloct 项目唯一的进度看板与工作入口，按 **Goal / Todo / Done** 维护。
+> 历史详尽契约、逐轮开发日志与设计分析已精简收敛至本文件；如需追溯原始全文，可在 Git 历史（如标签 `v1.0.1` 或提交 `bf9ac2c`）中查看。
+> 最后更新：2026-12-25
+
+---
+
+## Goal（项目目标）
+
+### 当前阶段目标（项目复活与收敛）
+- 完成仓库瘦身（清理可再生构建缓存与冗余日志）和文档看板化（统一收敛至 `BOARD.md`）。
+- 收敛并回归验证 `master` 上未提交及领先 `origin/master` 的 Cloudflare Pages / GitHub Pages 自动部署开发改动。
+- 至少打通一条真实云端账号端到端验证流程（在用户明确授权前提下）。
+- 恢复稳定的构建与发布节奏，规划下一个正式版本（`1.0.2` / `1.1.0`）。
+
+### 长期产品目标
+- 保持本地优先、单用户、单站点的桌面写作与静态发布体验（Tauri 2 + Rust + React + Astro 7）。
+- 逐步解决 Windows 进程树终止测试偶发波动、内置 Node 运行时免系统 `npm` 依赖及正式代码签名信任问题。
+
+---
+
+## Todo（待办清单）
+
+### P0 · 当前开发收尾
+- （已全部完成，见下方 Done）
+
+### P1 · 真实联调与缺陷修复
+- [ ] 真实云账号端到端验证（须用户明确授权，绝不在聊天索取密钥）：Cloudflare Pages、GitHub Pages、EdgeOne、S3/R2、Lsky Pro、语雀/飞书。
+- [ ] 排查历史偶发不稳定的 Windows 进程树终止测试：`src-tauri/tests/site_install.rs`（`cancelling_the_install_kills_the_tree_it_started`）与 `src-tauri/src/state.rs`（`a_real_spawner_starts_a_process_keeps_its_output_and_kills_its_tree`）。
+- [ ] `crates/veloct-process`：`PreviewSupervisor::start` 在 `exit-before-ready` 分支透传 `output_tail()`，避免 `dist/works` 缺失时丢失可执行 stderr。
+- [ ] 依赖安装期间关闭窗口增加半安装风险确认提示。
+- [ ] 清理中文界面中残余的英文诊断信息（如 `veloct-s3::refused()` 及约十个校验器），并顺手处理 `site_settings.rs:632` 既有 clippy `field_reassign_with_default` 警告。
+
+### P2 · 打包、发布与安全维护
+- [ ] 评估是否将 `npm` 一并打包进内置 Node 运行时（消除对系统 `npm` 或 `VELOCT_NPM` 的依赖）。
+- [ ] 评估正式 CA 代码签名证书（当前使用本机自签证书，其他电脑会出现未知发布者 / SmartScreen 提示）。
+- [ ] 规划下一正式版本（如 `1.0.2` / `1.1.0`）的打包、自检与发布（包含 GitHub Pages 与 Cloudflare Pages 自动部署）。
+- [ ] 提醒维护者轮换本地 `Git.md` 中的 fine-grained PAT（仅作提醒，不读写该文件，严禁入库）。
+
+---
+
+## Done（已完成）
+
+### 仓库瘦身、看板化与复活体检（2026-12-25）
+- [x] 清理 `target/` 可再生构建缓存与历史散落文件（仅保留 `target/browser-validation/` Playwright 验证环境）以及根目录 200+ 旧 `.log`、`commit-msg*.txt`、`.baseline/`、`.agent-teams/`、`.dsh/`，释放约 81 GB 空间。
+- [x] 在 `.gitignore` 中补充 `/.dsh/` 忽略规则。
+- [x] 将分散旧 `.md`（`handoff.md`、`NEXT_AI.md`、`PROCESSING.md`、`ISSUE.md`、`UPDATE.md`、`DESIGN.md`、`RELEASE-1.0.0.md`、`RELEASE-1.0.1.md`、`docs/archive/`、`docs/spec/02-test-matrix.md`、`docs/research/`）精简整合至本看板，并同步更新 `README.md` 链接。
+- [x] 完成 P0 开发环境体检与 Cloudflare 改动回归：`test:ui` 22 文件 / 279 项通过、`build:ui`（218 modules）、`prepare:template` & `test:template`、Astro 21 页构建与 64/64 校验通过；Rust `veloct-deploy` 127 通过、`veloct-app` 207 通过（1 ignored）、`veloct-deploy`/`veloct-app`/`veloct-desktop` Clippy 0 警告；部署面板两套 Edge 回归 1440/1024 双宽度通过（无页面错误）。
+- [x] 收尾提交并推送 `master` 至 `origin/master`（含 Cloudflare 缺失项目确认创建、仓库瘦身与看板化及前期领先提交）。
+
+### 1.0.1 之后源码开发进展（2026-10-24 ~ 2026-11-06，未正式发版）
+- [x] **GitHub Pages 自动主站部署**：新增 `github_pages` 部署目标，支持公开 `owner/owner.github.io` 主站，仅显式点击部署才更新带管理标记的独立 `gh-pages` 分支；实际产物路径修正为 `site/dist/site`。
+- [x] **Cloudflare Pages 自动部署重构与修复**：
+  - 拆分 `account_id`（32 位十六进制）与项目名，作品子目标不再回落主站项目。
+  - 按官方直传协议重写适配器：`upload-token` → `/pages/assets/check-missing` → `/pages/assets/upload` → multipart `deployments` → 阶段轮询。
+  - 项目不存在（`404 / 8000007`）时默认不创建基础设施，改为在部署面板提示用户确认「创建并部署」（当前在工作树中待提交）。
+
+### 开源整理与 Veloct 1.0.1 正式发布（2026-10-18 ~ 2026-10-19）
+- [x] 开源仓库整理：默认分支切换为 `master`（保留旧 `main` 与回退标签 `backup/admin-dark-before-20261018`），统一 `GPL-3.0-only` 许可证与中文 `README.md`。
+- [x] 发布 `v1.0.1`（Windows x64 NSIS 本机自签安装包）：修复 1.0.0 预览空 spawner 缺陷（接入真实 `OsSpawner` 与 launcher 静态 `serve` 模式）；全后台统一 Claude 暗色风格（暖炭灰层级、珊瑚色主操作、共享 `PageHeader` / `Card` / `StateBlock`、12px 圆角、40px 控件、单层滚动）。
+- [x] 个人主页与外观：个人资料布局、单一近 365 天活动热力图（标题旁紧凑切换博客/GitHub，修复 Tailwind `[hidden]` 窄屏跳高，修复 `reqwest` 缺少 `system-proxy` 导致的 HTTP 500）、联系方式仅展示有效项、头像 512px 裁切与头图经附件池上传首选云目标。
+- [x] 写作、附件与导航：单栏 WYSIWYG / Markdown 切换 + 文章右侧可收起「本文资源」栏；文件点击/拖放/粘贴先预览后确认入池；右上角 5 秒分类通知与详情弹窗；应用内返回保留未保存编辑缓冲；移除桌面 AI 建页入口。
+- [x] 存储与部署能力：S3 / R2 策略配置（端点/CDN 分离、Path/Virtual 风格、Halo 风格目录与命名占位符、条件 PUT 防覆盖、只读 `ListObjectsV2` 验证）；EdgeOne 国内/国际显式直传；语雀/飞书外链目录同步。
+- [x] 1.0.1 发布前基准验证：UI 274 项 / 22 文件、九套生产 Edge 回归（1440 / 1024 隔离 fixture）、Astro 模板 21 页 / 64 项检查、完整串行 Rust workspace 1576 passed / 0 failed / 17 ignored。
+
+### Veloct 1.0.0 基础闭环（2026-09 ~ 2026-10-02）
+- [x] 完成 Tauri 2 + 17 个 Rust workspace crate 架构与 Astro 7 预览/正式构建共用模板。
+- [x] 实现 Markdown 正文真源 + SQLite 可重建索引、WIP 路由与固定链接生命周期、作品静态隔离、本地/云端备份与恢复确认流程。
+
+---
+
+## 核心产品契约与工程红线
+
+> 优先级：**用户最新明确要求 > 锁定产品契约 > 规格文档 > 看板记录**
+
+1. **产品边界**：本地优先、单用户、单站点；桌面端仅作为管理工具，不是线上网站运行时。应用源码仓库（`D:\Veloct-Blog`）与用户真实网站项目目录严格分离，绝不混用。桌面 AI 建页入口已移除（共享领域 crate `veloct-ai` 保留，但不恢复 UI/命令入口）。
+2. **数据真相**：
+   - 正文（文章 / 普通页面 / 知识库）以 **Markdown** 为唯一真源，按永久 ULID 文件名寻址；SQLite 仅作可重建索引与结构化配置（不使用 YAML 作为网站配置存储）。
+   - 作品以 `works/<stable-id>/work.json` + `site/` 为真源，与主站安全隔离。
+   - 模板升级仅按完整官方正文或完整规范化哈希精确匹配，先备份再替换，不覆盖用户自定义文件。
+3. **安全与显式确认**：
+   - API Key / Token / Secret 仅存操作系统凭据库（`keyring`），严禁写入 SQLite、普通配置、日志、站点产物或备份包；绝不在聊天中索取明文密钥。
+   - **网站部署与附件存储严格分离**。
+   - 平时编辑 / 自动保存不产生 Git commit；仅在执行发布且存在实际变化时创建发布 commit 与 `release/<release-id>` tag。
+   - 发布与部署分离：单次发布只构建一次 Astro，仅在用户显式点击部署时才上传产物。
+   - 绝不自动删除远程附件；备份恢复前必须先生成计划并由用户确认。
+   - 严格区分隔离 fixture / 单测结果与真实云账号联调、装机验收证据。
+4. **常用 UI 与内容约束**：
+   - 后台沿用暖炭灰 Claude 暗色体系与共享组件；普通管理页单层滚动，双栏编辑/预览保留独立滚动边界。
+   - 附件添加与上传不自动修改正文；图片缩略图参数不进入正文链接；S3/R2 无有效公开域名时入池后拒绝网络写入。
+   - 个人主页仅保留一张近 365 天热力图；非活动面板用 `aria-hidden` + `inert` 不可见叠放占位，避免 `[hidden]` 折叠跳高。
+   - 仓库操作禁止 `reset` / `clean` / `git add -A`，逐路径核对；未获用户明确指示前不提交、不推送、不安装、不真实部署或发版。
+
+---
+
+## 常用命令速查（Windows / PowerShell 5.1）
+
+```powershell
+# 前端测试与构建（注意使用 npm.cmd）
+npm.cmd run test:ui -- --run
+npm.cmd run build:ui
+npm.cmd run prepare:template
+npm.cmd run test:template
+
+# Astro 模板网站构建与校验
+npm.cmd --prefix site run build
+npm.cmd --prefix site run verify
+
+# Rust（必须经包装脚本使用隔离 .cargo-home 与代理环境）
+powershell -ExecutionPolicy Bypass -File scripts/cargo.ps1 test -p veloct-app --lib
+powershell -ExecutionPolicy Bypass -File scripts/cargo.ps1 test --workspace --no-fail-fast -- --test-threads=1
+powershell -ExecutionPolicy Bypass -File scripts/cargo.ps1 clippy --workspace --all-targets
+
+# 准备随包运行时与打包（构建前须确保无运行中的 veloct-desktop.exe）
+powershell -ExecutionPolicy Bypass -File scripts/fetch-node.ps1
+powershell -ExecutionPolicy Bypass -File scripts/build-sidecar.ps1
+powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -NoSign
+```
+
+## 延伸技术文档
+
+- [系统架构 ADR](<docs/spec/00-architecture.md>)：Workspace 划分与关键架构决策。
+- [数据模型与磁盘契约](<docs/spec/01-data-model.md>)：项目目录布局与 frontmatter 结构。
+- [上游依赖与协议事实](<docs/spec/03-upstream-facts.md>)：Rust/Tauri/Astro 依赖版本与第三方协议核实记录。
+- [部署到 Cloudflare Pages](<docs/guides/cloudflare-pages.md>) / [部署到 GitHub Pages](<docs/guides/github-pages.md>)：用户部署配置指南。
