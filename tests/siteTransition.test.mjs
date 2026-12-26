@@ -90,11 +90,11 @@ test('外观 owns 站点信息, 站点美化 and 备案管理, and the settings 
 });
 
 test('desktop navigation keeps its independent rise without a permanent transform', () => {
-  const css = rules(readFileSync(new URL('src/styles.css', ROOT), 'utf8'));
+  const theme = readFileSync(new URL('src/theme/md3Theme.ts', ROOT), 'utf8');
   const app = readFileSync(new URL('src/App.tsx', ROOT), 'utf8');
   assert.match(app, /content content--rise/);
-  assert.match(css, /\.content--rise\s*\{\s*animation:\s*app-rise-in 260ms ease-out;/);
-  assert.match(css, /to\s*\{\s*opacity:\s*1;\s*transform:\s*none;/);
-  assert.doesNotMatch(css, /animation:\s*app-rise-in[^;]*both/);
+  assert.match(theme, /app-rise-in 260ms ease-out/);
+  assert.match(theme, /to:\s*\{\s*opacity:\s*1,\s*transform:\s*'none'\s*\}/);
+  assert.doesNotMatch(theme, /app-rise-in[^']*both/);
 });
 

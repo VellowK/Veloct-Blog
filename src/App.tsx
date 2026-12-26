@@ -1,50 +1,39 @@
-/**
- * The workbench shell.
- *
- * The owner's latest writing-workflow request keeps only the full-width WYSIWYG editor: a second
- * reading pane duplicates what the editor already shows. The separate site/appearance views still
- * use the REAL Astro project for final theme/layout verification.
- *
- * The editor is a WYSIWYG Tiptap surface over the Markdown body (`Editor.tsx`). What is here is the shell
- * around it: the autosave contract, the conflict handling and the live preview — the three things that are
- * hard to retrofit.
- *
- * ## The shell's structure
- *
- * `DESIGN.md` is the visual system (warm cream canvas, serif display, coral accent, dark product surfaces)
- * and Halo's admin console is the structural reference. Four regions, each with ONE job:
- *
- *  1. **A persistent left sidebar** (`aside.sidebar`) — the brand, the open project, the navigation, and the
- *     content browser. Every supported top-level view lives in the navigation; removed features have
- *     no navigation entries or command surface.
- *  2. **A top bar** (`header.topbar`) — the current page's CONTEXT as a breadcrumb (project › section ›
- *     document) plus the controls that must be reachable from anywhere: the preview start/stop, and the
- *     save / automatic-backup / index-issue chips that used to be crammed into a 28px status strip.
- *  3. **One content container** (`div.content`) — a single scrollable column of cards, capped at a readable
- *     width. A page is `PageHeader` + one card per subject; never a wall of raw controls.
- *  4. **A status bar** (`footer.statusbar`) — the last thing that happened, in one line.
- *
- * Everything visible is built from the tokens in `styles.css` and the four primitives in
- * `components/ui.tsx`. No dependency was added: no component library, no CSS framework, no icon package.
- *
- * ## What this turn changed, and what it did not
- *
- * The SHELL is new and the ATTACHMENTS page is converted as the sample (`AttachmentPanel.tsx`). The other
- * panels are unchanged inside — they are now wrapped by the shell's content column and inherit the token
- * re-colouring, which is deliberate: they are the "before" the owner compares the sample against.
- *
- * Three behaviour points worth stating rather than hiding:
- *
- *  * **The views are mutually exclusive.** They used to be seven independent booleans, so two panels could be
- *    open at once and the render order silently decided which one you saw. A single `view` fixes that.
- *  * **Clicking a document now returns to the editor.** It used to load the document behind whichever panel
- *    was open, so the click appeared to do nothing.
- *  * **Writing has one full-width pane.** The WYSIWYG surface and its optional MD source mode share the
- *    same editor; final site preview is a separate view, never a second writing column.
- */
-
 import { open as chooseDirectory } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Badge,
+  Box,
+  Breadcrumbs,
+  Button,
+  Card as MuiCard,
+  Chip as MuiChip,
+  Divider,
+  IconButton,
+  Link,
+  List,
+  ListItem,
+  ListItemButton,
+  ListItemIcon,
+  ListItemText,
+  ListSubheader,
+  Paper,
+  Stack,
+  Tab,
+  Tabs,
+  TextField,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import {
+  ArrowLeft,
+  FolderOpen,
+  Monitor,
+  Moon,
+  Paperclip,
+  Plus,
+  Sun,
+  Trash2,
+} from 'lucide-react';
 
 import {
   api,
@@ -66,7 +55,7 @@ import AttachmentPanel from './AttachmentPanel';
 import BackupPanel from './BackupPanel';
 import SiteSettingsPanel from './SiteSettingsPanel';
 import NavigationPanel from './NavigationPanel';
-import { InputDialog } from './components/ActionDialogs';
+import { ConfirmDialog, InputDialog } from './components/ActionDialogs';
 import DeployPanel from './DeployPanel';
 import LogView from './LogView';
 import { useNavigationHistory } from './lib/navigationHistory';
@@ -79,6 +68,7 @@ import PreviewPanel from './PreviewPanel';
 import LinkedKnowledgePanel from './LinkedKnowledgePanel';
 import brandLogo from '../src-tauri/icons-logo/128x128@2x.png';
 import { Chip, Icon, PageHeader, StateBlock, type IconName } from './components/ui';
+import { useThemeMode } from './theme/ThemeModeContext';
 import {
   dueReason,
   hashText,
@@ -94,7 +84,6 @@ import {
 const PREVIEW_POLL_MS = 2_000;
 const PREVIEW_IDLE_MS = 5 * 60_000;
 
-/** Every top-level view. Nothing that used to be a button is missing from this list. */
 type ViewId =
   | 'dashboard'
   | 'articles'
@@ -113,22 +102,18 @@ type ViewId =
 
 interface NavEntry {
   id: ViewId;
-  /** The label in the sidebar, which is also the section name in the breadcrumb. */
   label: string;
   icon: IconName;
-  /** The explanation the old button carried as a `title`, kept verbatim. */
   title: string;
 }
 
 const NAV_GROUPS: Array<{ label: string; entries: NavEntry[] }> = [
   {
-    label: '仪表盘',
-    entries: [
-      { id: 'dashboard', label: '仪表盘', icon: 'grid', title: '查看内容概览与近期文档' },
-    ],
+    label: '概览',
+    entries: [{ id: 'dashboard', label: '仪表盘', icon: 'grid', title: '查看内容概览与近期文档' }],
   },
   {
-    label: '工作区',
+    label: '内容工作区',
     entries: [
       { id: 'preview', label: '页面预览', icon: 'preview', title: '打开真实 Astro 站点预览' },
       { id: 'articles', label: '文章管理', icon: 'articles', title: '管理和编辑文章' },
@@ -147,7 +132,7 @@ const NAV_GROUPS: Array<{ label: string; entries: NavEntry[] }> = [
     ],
   },
   {
-    label: '维护',
+    label: '系统维护',
     entries: [
       { id: 'backups', label: '备份与恢复', icon: 'archive', title: '本地与云端备份及恢复' },
       { id: 'logs', label: '运行日志', icon: 'logs', title: '查看应用运行与构建日志' },
@@ -170,9 +155,12 @@ function readProjectHistory(): Array<{ path: string; name: string }> {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(PROJECT_HISTORY_KEY) ?? '[]');
     return Array.isArray(value)
-      ? value.filter((item): item is { path: string; name: string } =>
-          typeof item?.path === 'string' && typeof item?.name === 'string',
-        ).slice(0, 8)
+      ? value
+          .filter(
+            (item): item is { path: string; name: string } =>
+              typeof item?.path === 'string' && typeof item?.name === 'string',
+          )
+          .slice(0, 8)
       : [];
   } catch {
     return [];
@@ -193,6 +181,13 @@ const KIND_LABEL: Record<ContentKind | 'all', string> = {
   knowledge: '知识库',
 };
 
+const WIP_LABEL: Record<string, { label: string; color: 'default' | 'primary' | 'success' | 'warning' }> = {
+  draft: { label: '草稿', color: 'default' },
+  published_wip: { label: 'WIP 初稿', color: 'warning' },
+  finished: { label: '已发布', color: 'success' },
+  finished_with_history: { label: '已发布（含重定向）', color: 'success' },
+};
+
 function useAutosave(
   document: DocumentView | null,
   source: string,
@@ -207,8 +202,6 @@ function useAutosave(
   stateRef.current = state;
   const savingRef = useRef(false);
 
-  // A new document resets the baseline, or the first keystroke in it would look like an edit of the
-  // previous one.
   useEffect(() => {
     if (!document) return;
     setState(initialAutosaveState(Date.now(), hashText(document.source)));
@@ -226,7 +219,6 @@ function useAutosave(
         const result = await api.saveDocument({
           kind: document.kind,
           id: document.id,
-          // The revision the editor READ, so an external edit is caught rather than overwritten.
           baseline: document.revision,
           source,
         });
@@ -234,8 +226,6 @@ function useAutosave(
           const savedHash = result.source ? hashText(result.source) : hash;
           setState((previous) => markSaved(previous, savedHash, Date.now()));
         } else {
-          // A refused save keeps the unsaved hash, so the next tick tries again and the UI keeps
-          // showing the conflict. Marking it saved here would silently discard the user's work.
           setState((previous) => markFailed(previous));
         }
         onSaved(result);
@@ -250,8 +240,6 @@ function useAutosave(
     [document, hash, source, onSaved, onError],
   );
 
-  // The change detector. One interval rather than a timer per keystroke, so the arithmetic in
-  // `dueReason` is the single definition of when a save happens.
   useEffect(() => {
     const timer = window.setInterval(() => {
       const reason = dueReason(stateRef.current, hash, Date.now());
@@ -260,17 +248,11 @@ function useAutosave(
     return () => window.clearInterval(timer);
   }, [hash, save]);
 
-  const onChange = useCallback(
-    (next: string) => {
-      void next;
-      setState((previous) => markChanged(previous, Date.now()));
-    },
-    [],
-  );
+  const onChange = useCallback((next: string) => {
+    void next;
+    setState((previous) => markChanged(previous, Date.now()));
+  }, []);
 
-  // `handoff.md` section 4.3: closing the application saves immediately. `beforeunload` cannot await,
-  // so the save is fired and the handler does not block on it; the Rust side writes atomically, so a
-  // half-written file is not possible.
   useEffect(() => {
     const handler = () => {
       if (document && mustSaveNow(stateRef.current, hash)) {
@@ -281,10 +263,7 @@ function useAutosave(
             baseline: document.revision,
             source,
           })
-          .catch(() => {
-            // Nothing can be shown during unload; the autosave interval or the next launch's
-            // external-modification check will surface it.
-          });
+          .catch(() => {});
       }
     };
     window.addEventListener('beforeunload', handler);
@@ -311,10 +290,12 @@ function ContentManager({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const deletingRef = useRef(false);
+
   useEffect(() => {
     setPendingDelete(null);
     setDeleteError(null);
   }, [kind]);
+
   const confirmDelete = async () => {
     if (!pendingDelete || deletingRef.current) return;
     deletingRef.current = true;
@@ -330,46 +311,109 @@ function ContentManager({
       setDeleting(false);
     }
   };
+
   const entries = documents.filter((entry) => entry.kind === kind);
+
   return (
-    <div className="page content-manager">
+    <Box sx={{ maxWidth: 1000, mx: 'auto' }}>
       <PageHeader
         title={`${KIND_LABEL[kind]}管理`}
-        description={`管理${KIND_LABEL[kind]}内容,选择一项进入编辑器。`}
-        actions={<button type="button" className="primary" onClick={onCreate}>新建{KIND_LABEL[kind]}</button>}
+        description={`管理${KIND_LABEL[kind]}内容，选择一项进入编辑器。`}
+        actions={
+          <Button variant="contained" startIcon={<Plus size={16} />} onClick={onCreate}>
+            新建{KIND_LABEL[kind]}
+          </Button>
+        }
       />
-      {entries.length === 0 ? (
-        <StateBlock tone="empty" title={`还没有${KIND_LABEL[kind]}`} description={`新建一篇${KIND_LABEL[kind]}开始编辑。`} actions={<button type="button" className="primary" onClick={onCreate}>新建{KIND_LABEL[kind]}</button>} />
-      ) : (
-        <ul className="manager-list">
-          {entries.map((entry) => (
-            <li className="manager-row" key={`${entry.kind}:${entry.id}`}>
-              <button type="button" className="manager-item" disabled={deleting} onClick={() => onSelect(entry)}>
-                <span className="manager-item-title">{entry.title}</span>
-                <span className="manager-item-meta"><span className={`badge ${entry.wip_state}`}>{entry.wip_state}</span>{!entry.is_buildable && <span className="badge draft-only">不进入构建</span>}</span>
-              </button>
-              <div className="inline-delete" onKeyDown={(event) => { if (event.key === 'Escape' && !deleting) { setPendingDelete(null); setDeleteError(null); } }}>
-                <div className="inline-delete__actions">
-                  <span className="inline-delete__cancel">
-                    {pendingDelete?.id === entry.id && <button type="button" disabled={deleting} onClick={() => { setPendingDelete(null); setDeleteError(null); }}>取消</button>}
-                  </span>
-                  {pendingDelete?.id === entry.id ? (
-                    <button key="confirm" type="button" autoFocus className="danger inline-delete__button is-confirming" disabled={deleting} aria-label={`确认删除${KIND_LABEL[entry.kind]}：${entry.title}`} title="永久删除本地内容，无法撤销；已发布的网站需重新部署才会更新" onClick={() => void confirmDelete()}>{deleting ? '删除中…' : '确认删除'}</button>
-                  ) : (
-                    <button key="delete" type="button" className="danger inline-delete__button" disabled={deleting} aria-label={`删除${KIND_LABEL[entry.kind]}：${entry.title}`} onClick={() => { setPendingDelete(entry); setDeleteError(null); }}>删除</button>
-                  )}
-                </div>
-                {pendingDelete?.id === entry.id && <span className="inline-delete__hint" role={deleteError ? 'alert' : 'status'}>{deleteError ?? '永久删除，无法撤销'}</span>}
-              </div>
-            </li>
-          ))}
-        </ul>
+
+      {deleteError && (
+        <StateBlock tone="error" title="删除失败" description={deleteError} onDismiss={() => setDeleteError(null)} />
       )}
-    </div>
+
+      {entries.length === 0 ? (
+        <StateBlock
+          tone="empty"
+          title={`还没有${KIND_LABEL[kind]}`}
+          description={`新建一篇${KIND_LABEL[kind]}开始编辑。`}
+          actions={
+            <Button variant="contained" startIcon={<Plus size={16} />} onClick={onCreate}>
+              新建{KIND_LABEL[kind]}
+            </Button>
+          }
+        />
+      ) : (
+        <MuiCard>
+          <List disablePadding>
+            {entries.map((entry, index) => {
+              const wip = WIP_LABEL[entry.wip_state] ?? { label: entry.wip_state, color: 'default' as const };
+              return (
+                <Box key={`${entry.kind}:${entry.id}`}>
+                  {index > 0 && <Divider />}
+                  <ListItem
+                    disablePadding
+                    secondaryAction={
+                      <Tooltip title={`删除${KIND_LABEL[entry.kind]}`}>
+                        <IconButton
+                          edge="end"
+                          color="error"
+                          disabled={deleting}
+                          aria-label={`删除${KIND_LABEL[entry.kind]}：${entry.title}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setPendingDelete(entry);
+                            setDeleteError(null);
+                          }}
+                        >
+                          <Trash2 size={16} />
+                        </IconButton>
+                      </Tooltip>
+                    }
+                  >
+                    <ListItemButton
+                      disabled={deleting}
+                      onClick={() => onSelect(entry)}
+                      sx={{ borderRadius: 0, py: 1.5, px: 2.5, pr: 7 }}
+                    >
+                      <ListItemText
+                        primary={
+                          <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                            <Typography variant="subtitle1" component="span">
+                              {entry.title}
+                            </Typography>
+                            <MuiChip size="small" color={wip.color} variant={wip.color === 'default' ? 'outlined' : 'filled'} label={wip.label} sx={{ height: 22 }} />
+                            {!entry.is_buildable && (
+                              <MuiChip size="small" variant="outlined" label="不进入构建" sx={{ height: 22 }} />
+                            )}
+                          </Stack>
+                        }
+                        secondary={entry.route}
+                      />
+                    </ListItemButton>
+                  </ListItem>
+                </Box>
+              );
+            })}
+          </List>
+        </MuiCard>
+      )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={`删除${pendingDelete ? KIND_LABEL[pendingDelete.kind] : ''}`}
+        description={`确定要永久删除「${pendingDelete?.title ?? ''}」吗？此操作无法撤销；已发布的网站需重新部署才会更新。`}
+        confirmLabel={deleting ? '删除中…' : '确认删除'}
+        danger
+        onCancel={() => {
+          if (!deleting) setPendingDelete(null);
+        }}
+        onConfirm={() => void confirmDelete()}
+      />
+    </Box>
   );
 }
 
 export default function App() {
+  const { preference, cyclePreference } = useThemeMode();
   const [project, setProject] = useState<ProjectView | null>(null);
   const [documents, setDocuments] = useState<RibbonEntry[]>([]);
   const [document, setDocument] = useState<DocumentView | null>(null);
@@ -380,13 +424,15 @@ export default function App() {
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewReady, setPreviewReady] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  // State alone cannot lock two calls made before React's next render.
   const previewBusyRef = useRef(false);
   const previewOperationRef = useRef(0);
   const previewAutoAttemptRef = useRef<string | null>(null);
   const [issues, setIssues] = useState<string[]>([]);
   const [status, setStatus] = useState('正在启动…');
-  const reportStatus = (message: string, tone: NoticeTone = 'info') => { setStatus(message); notify(message, tone); };
+  const reportStatus = (message: string, tone: NoticeTone = 'info') => {
+    setStatus(message);
+    notify(message, tone);
+  };
   const [error, setError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<SaveView | null>(null);
   const [pathInput, setPathInput] = useState('');
@@ -397,6 +443,7 @@ export default function App() {
   const [previewRevision, setPreviewRevision] = useState(0);
   const [siteDraft, setSiteDraft] = useState<SiteSettings | null>(null);
   const [attachmentIssueCount, setAttachmentIssueCount] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
     let checking = false;
@@ -408,20 +455,34 @@ export default function App() {
       try {
         const report = await (check ? api.checkAttachmentImages() : api.attachmentMessages());
         if (!cancelled) {
-          setAttachmentIssueCount(new Set([...report.upload_errors, ...report.health_errors].map((m) => m.attachment_id)).size);
+          setAttachmentIssueCount(
+            new Set([...report.upload_errors, ...report.health_errors].map((m) => m.attachment_id)).size,
+          );
           if (check) window.dispatchEvent(new Event('veloct-attachment-messages'));
         }
-      } catch { /* Connection errors belong in the attachment manager, not a global modal. */ }
-      finally { checking = false; }
+      } catch {
+        // Connection errors belong in the attachment manager, not a global modal.
+      } finally {
+        checking = false;
+      }
     };
-    const refresh = () => { void refreshMessages(); };
-    void refreshMessages().then(() => { if (!cancelled) void refreshMessages(true); });
-    const timer = window.setInterval(() => { if (!window.document.hidden) void refreshMessages(true); }, 300_000);
+    const refresh = () => {
+      void refreshMessages();
+    };
+    void refreshMessages().then(() => {
+      if (!cancelled) void refreshMessages(true);
+    });
+    const timer = window.setInterval(() => {
+      if (!window.document.hidden) void refreshMessages(true);
+    }, 300_000);
     window.addEventListener('veloct-attachment-messages', refresh);
-    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('veloct-attachment-messages', refresh); };
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('veloct-attachment-messages', refresh);
+    };
   }, [project?.path]);
 
-  /** The single active view. Mutually exclusive, which seven booleans could not guarantee. */
   const [view, setView] = useState<ViewId>('dashboard');
   const [creatingKind, setCreatingKind] = useState<ContentKind | null>(null);
   const [autoBackup, setAutoBackup] = useState<AutoBackupStateView | null>(null);
@@ -462,8 +523,6 @@ export default function App() {
     })();
   }, [refresh]);
 
-  // Poll child liveness, but never let an older poll overwrite a start/stop response.
-  // Changing projects also invalidates any response still in flight for the old project.
   useEffect(() => {
     let cancelled = false;
     let polling = false;
@@ -499,9 +558,6 @@ export default function App() {
     };
   }, [project?.path]);
 
-  // The automatic backup poll. A MINUTE is the right granularity: the rule works in ten-minute spans, and a
-  // tighter loop would ask the same question sixty times for no benefit. The command returns whether anything
-  // happened, so the common case costs one IPC call and no work.
   useEffect(() => {
     if (!project) return;
     const ask = () => {
@@ -515,15 +571,13 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [project]);
 
-  // Separate from the state poll because running a backup is not idempotent, so it must not be re-entered by a
-  // slow render. The interval is the same minute.
   useEffect(() => {
     if (!project) return;
     const timer = window.setInterval(() => {
       void api
         .runAutoBackupIfDue()
         .then((outcome) => {
-          if (outcome) setStatus(`自动备份已写入:${outcome.archive_path}`);
+          if (outcome) setStatus(`自动备份已写入：${outcome.archive_path}`);
         })
         .catch(() => undefined);
     }, 60_000);
@@ -533,13 +587,9 @@ export default function App() {
   const onSaved = useCallback(
     (view: SaveView) => {
       if (view.saved) {
-        // Section 17.5's first condition: the content changed. The Rust side restarts its timer; the window
-        // does not keep a second one, because two timers would disagree.
         void api.noteContentChange().then(setAutoBackup).catch(() => undefined);
         setConflict(null);
-        setStatus(
-          view.status === 'unchanged' ? '无改动' : `已保存 ${new Date().toLocaleTimeString()}`,
-        );
+        setStatus(view.status === 'unchanged' ? '无改动' : `已保存 ${new Date().toLocaleTimeString()}`);
       } else {
         setConflict(view);
         setStatus('保存被拒绝');
@@ -599,7 +649,7 @@ export default function App() {
       setConflict(null);
     }
     setDocuments((current) => current.filter((item) => item.kind !== entry.kind || item.id !== entry.id));
-    reportStatus(`已删除${KIND_LABEL[entry.kind]}“${entry.title}”`, 'success');
+    reportStatus(`已删除${KIND_LABEL[entry.kind]}「${entry.title}」`, 'success');
     setPreviewRevision((revision) => revision + 1);
     await refresh();
   };
@@ -639,7 +689,6 @@ export default function App() {
     }
   };
 
-  /** Take the disk text, discarding the editor's version. The user chose this explicitly. */
   const acceptDisk = () => {
     if (!conflict?.disk_source) return;
     setSource(conflict.disk_source);
@@ -650,32 +699,35 @@ export default function App() {
   const projectPathRef = useRef(project?.path);
   projectPathRef.current = project?.path;
 
-  const changePreview = useCallback(async (start: boolean) => {
-    const projectPath = project?.path;
-    if (!projectPath || previewBusyRef.current) return;
-    previewBusyRef.current = true;
-    previewOperationRef.current += 1;
-    setPreviewBusy(true);
-    setPreviewError(null);
-    try {
-      const next = await (start ? api.startPreview('site') : api.stopPreview('site'));
-      if (projectPathRef.current === projectPath) {
-        setPreview(next);
-        setPreviewReady(true);
-        if (!start) setStatus('预览已停止');
+  const changePreview = useCallback(
+    async (start: boolean) => {
+      const projectPath = project?.path;
+      if (!projectPath || previewBusyRef.current) return;
+      previewBusyRef.current = true;
+      previewOperationRef.current += 1;
+      setPreviewBusy(true);
+      setPreviewError(null);
+      try {
+        const next = await (start ? api.startPreview('site') : api.stopPreview('site'));
+        if (projectPathRef.current === projectPath) {
+          setPreview(next);
+          setPreviewReady(true);
+          if (!start) setStatus('预览已停止');
+        }
+      } catch (caught) {
+        if (projectPathRef.current === projectPath) {
+          const command = asCommandError(caught);
+          const message = command.hint ? `${command.message} — ${command.hint}` : command.message;
+          setPreviewError(message);
+          setStatus(`站点预览：${message}`);
+        }
+      } finally {
+        previewBusyRef.current = false;
+        setPreviewBusy(false);
       }
-    } catch (caught) {
-      if (projectPathRef.current === projectPath) {
-        const command = asCommandError(caught);
-        const message = command.hint ? `${command.message} — ${command.hint}` : command.message;
-        setPreviewError(message);
-        setStatus(`站点预览：${message}`);
-      }
-    } finally {
-      previewBusyRef.current = false;
-      setPreviewBusy(false);
-    }
-  }, [project?.path]);
+    },
+    [project?.path],
+  );
 
   const startPreview = useCallback(() => changePreview(true), [changePreview]);
 
@@ -687,22 +739,27 @@ export default function App() {
     appearanceSection: view === 'appearance' ? appearanceSection : null,
     doc: view === 'editor' && document ? { kind: document.kind, id: document.id } : null,
   };
-  const navigation = useNavigationHistory(route, project?.path ?? null, async previous => {
-    const scope = projectScope.current;
-    if (previous.doc && (document?.id !== previous.doc.id || document?.kind !== previous.doc.kind)) {
-      const loaded = await api.readDocument(previous.doc.kind, previous.doc.id);
-      if (scope !== projectScope.current) return;
-      setDocument(loaded); setSource(loaded.source); setConflict(null);
-    }
-    if (previous.settingsSection) setSettingsSection(previous.settingsSection);
-    if (previous.appearanceSection) setAppearanceSection(previous.appearanceSection);
-    setView(previous.view);
-  }, caught => setError(describeError(caught)));
+  const navigation = useNavigationHistory(
+    route,
+    project?.path ?? null,
+    async (previous) => {
+      const scope = projectScope.current;
+      if (previous.doc && (document?.id !== previous.doc.id || document?.kind !== previous.doc.kind)) {
+        const loaded = await api.readDocument(previous.doc.kind, previous.doc.id);
+        if (scope !== projectScope.current) return;
+        setDocument(loaded);
+        setSource(loaded.source);
+        setConflict(null);
+      }
+      if (previous.settingsSection) setSettingsSection(previous.settingsSection);
+      if (previous.appearanceSection) setAppearanceSection(previous.appearanceSection);
+      setView(previous.view);
+    },
+    (caught) => setError(describeError(caught)),
+  );
 
   const previewState = preview?.site.state ?? 'stopped';
   const previewRetrying = preview?.site.state === 'crashed' && preview.site.will_retry;
-  // Markdown writing no longer consumes Astro. Only the actual site/appearance views keep it alive.
-  // Polling updates must not reset an idle timeout.
   const showingSiteInfo = view === 'appearance' && appearanceSection === 'info';
   const previewInUse = view === 'preview' || showingSiteInfo;
   const previewInUseRef = useRef(previewInUse);
@@ -714,39 +771,60 @@ export default function App() {
       return;
     }
     const projectPath = project?.path;
-    if (!projectPath || !previewReady || previewBusy || previewState === 'running'
-      || previewState === 'starting' || previewRetrying) return;
-    // One automatic attempt per visit, not a retry loop on every two-second poll.
-    // A failed start stays visible and can be retried explicitly from the error state.
+    if (
+      !projectPath ||
+      !previewReady ||
+      previewBusy ||
+      previewState === 'running' ||
+      previewState === 'starting' ||
+      previewRetrying
+    ) {
+      return;
+    }
     if (previewAutoAttemptRef.current === projectPath) return;
     previewAutoAttemptRef.current = projectPath;
     void startPreview();
   }, [view, showingSiteInfo, project?.path, previewReady, previewBusy, previewState, previewRetrying, startPreview]);
 
   useEffect(() => {
-    if (!project || previewInUse || previewBusy
-      || (previewState !== 'running' && previewState !== 'starting' && !previewRetrying)) return;
+    if (
+      !project ||
+      previewInUse ||
+      previewBusy ||
+      (previewState !== 'running' && previewState !== 'starting' && !previewRetrying)
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
-      // Recheck at the boundary in case navigation and the timeout happen together.
       if (!previewInUseRef.current && !previewBusyRef.current) {
         setStatus('预览空闲已满 5 分钟，正在自动停止');
         void changePreview(false);
       }
     }, PREVIEW_IDLE_MS);
     return () => window.clearTimeout(timer);
-    // Use liveness, not the polled object/state: starting → running is not a new idle period.
-  }, [project?.path, previewInUse, previewBusy,
-    previewState === 'running' || previewState === 'starting' || previewRetrying, changePreview]);
+  }, [
+    project?.path,
+    previewInUse,
+    previewBusy,
+    previewState === 'running' || previewState === 'starting' || previewRetrying,
+    changePreview,
+  ]);
 
-  const activeNavId: ViewId = view === 'editor' && document
-    ? CONTENT_VIEWS[document.kind]
-    : view;
+  const activeNavId: ViewId = view === 'editor' && document ? CONTENT_VIEWS[document.kind] : view;
   const currentEntry = ALL_ENTRIES.find((entry) => entry.id === activeNavId);
-  const sectionLabel = view === 'appearance'
-    ? { info: '站点信息', beautify: '站点美化', filing: '备案管理' }[appearanceSection]
-    : view === 'settings'
-      ? { site: '站点设置', deploy: '部署目标', attachments: '附件存储', 'network-images': '网络图片', backup: '备份设置' }[settingsSection]
-      : null;
+  const sectionLabel =
+    view === 'appearance'
+      ? { info: '站点信息', beautify: '站点美化', filing: '备案管理' }[appearanceSection]
+      : view === 'settings'
+        ? {
+            site: '站点设置',
+            deploy: '部署目标',
+            attachments: '附件存储',
+            'network-images': '网络图片',
+            backup: '备份设置',
+          }[settingsSection]
+        : null;
+
   const savedLabel = autosave.state.saving
     ? '保存中…'
     : autosave.hash === autosave.state.savedHash
@@ -758,134 +836,356 @@ export default function App() {
       ? 'success'
       : 'warning';
 
-  return (
-    <div className="app">
-      <aside className={`sidebar${sidebarCollapsed ? ' sidebar--collapsed' : ''}`}>
-        <div className="brand">
-          <img src={brandLogo} className="brand-mark" alt="Veloct Blog" />
-          <span className="brand-word">Veloct Blog</span>
-          <button type="button" className="sidebar-toggle" onClick={toggleSidebar} aria-label={sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'} title={sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}>
-            <Icon name={sidebarCollapsed ? 'expand' : 'collapse'} />
-          </button>
-        </div>
+  const themeLabel = preference === 'system' ? '跟随系统' : preference === 'light' ? '浅色主题' : '深色主题';
+  const ThemeIcon = preference === 'system' ? Monitor : preference === 'light' ? Sun : Moon;
 
-        {!project ? (
-          <div className="open-project">
-            <p className="muted">打开或新建一个项目目录。</p>
-            <input
-              value={pathInput}
-              onChange={(event) => setPathInput(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Enter') void openProject(); }}
-              placeholder="D:/我的站点"
-              spellCheck={false}
-            />
-            <button type="button" className="primary" onClick={() => void openProject()}>
-              打开项目
-            </button>
-            {projectHistory.length > 0 && (
-              <div className="recent-projects">
-                <p className="nav-group-label">最近打开</p>
-                {projectHistory.map((item) => (
-                  <button key={item.path} type="button" className="recent-project" title={item.path} onClick={() => void openProject(item.path)}>
-                    <span>{item.name}</span><small>{item.path}</small>
-                  </button>
-                ))}
-              </div>
+  const drawerWidth = sidebarCollapsed ? 72 : 256;
+
+  return (
+    <Box sx={{ display: 'flex', height: '100vh', width: '100vw', overflow: 'hidden', bgcolor: 'background.default' }}>
+      {/* MD3 Navigation Drawer / Rail */}
+      <Paper
+        component="aside"
+        square
+        sx={(theme) => ({
+          width: drawerWidth,
+          flexShrink: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          bgcolor: theme.md3.surfaceContainerLow,
+          borderRight: `1px solid ${theme.md3.outlineVariant}`,
+          transition: 'width 180ms cubic-bezier(0.2, 0, 0, 1)',
+          overflow: 'hidden',
+        })}
+      >
+        {/* Brand header */}
+        <Stack
+          direction="row"
+          sx={{ px: sidebarCollapsed ? 1 : 2, height: 58, flexShrink: 0, alignItems: "center", justifyContent: sidebarCollapsed ? 'center' : 'space-between' }}
+        >
+          {!sidebarCollapsed && (
+            <Stack direction="row" spacing={1.25} sx={{ minWidth: 0, alignItems: "center" }}>
+              <Box
+                component="img"
+                src={brandLogo}
+                alt="Veloct Blog"
+                sx={{ width: 28, height: 28, borderRadius: '8px', flexShrink: 0 }}
+              />
+              <Typography variant="subtitle1" noWrap sx={{ fontWeight: 700, letterSpacing: '-0.01em' }}>
+                Veloct Blog
+              </Typography>
+            </Stack>
+          )}
+          <Tooltip title={sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'} placement="right">
+            <IconButton
+              size="small"
+              onClick={toggleSidebar}
+              aria-label={sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}
+            >
+              <Icon name={sidebarCollapsed ? 'expand' : 'collapse'} size={18} />
+            </IconButton>
+          </Tooltip>
+        </Stack>
+
+        {/* Project Switcher */}
+        {!sidebarCollapsed && (
+          <Box sx={{ px: 1.5, pb: 1.5, flexShrink: 0 }}>
+            {!project ? (
+              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
+                <Stack spacing={1}>
+                  <Typography variant="caption" color="text.secondary">
+                    打开或新建一个项目目录
+                  </Typography>
+                  <TextField
+                    size="small"
+                    value={pathInput}
+                    onChange={(event) => setPathInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') void openProject();
+                    }}
+                    placeholder="D:/我的站点"
+                    slotProps={{ htmlInput: { spellCheck: false } }}
+                  />
+                  <Button variant="contained" size="small" startIcon={<FolderOpen size={15} />} onClick={() => void openProject()}>
+                    打开项目
+                  </Button>
+                  {projectHistory.length > 0 && (
+                    <Box sx={{ pt: 0.5 }}>
+                      <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
+                        最近打开
+                      </Typography>
+                      <List dense disablePadding sx={{ mt: 0.5 }}>
+                        {projectHistory.slice(0, 4).map((item) => (
+                          <ListItemButton
+                            key={item.path}
+                            onClick={() => void openProject(item.path)}
+                            sx={{ borderRadius: 2, py: 0.5, px: 1 }}
+                          >
+                            <ListItemText
+                              primary={item.name}
+                              secondary={item.path} slotProps={{ primary: { variant: 'caption', noWrap: true, sx: { fontWeight: 600 } }, secondary: { variant: 'caption', noWrap: true, sx: { fontSize: '0.68rem' } } }}
+                            />
+                          </ListItemButton>
+                        ))}
+                      </List>
+                    </Box>
+                  )}
+                </Stack>
+              </Paper>
+            ) : (
+              <Paper
+                variant="outlined"
+                sx={(theme) => ({
+                  p: 1.25,
+                  borderRadius: 3,
+                  bgcolor: theme.md3.surfaceContainer,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1,
+                })}
+              >
+                <Box sx={{ minWidth: 0, flex: 1 }}>
+                  <Typography variant="subtitle2" noWrap title={project.path}>
+                    {project.name}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', fontSize: '0.7rem' }}>
+                    {project.path}
+                  </Typography>
+                </Box>
+                <Tooltip title="切换项目">
+                  <IconButton size="small" onClick={() => void openProject('')} aria-label="切换项目">
+                    <FolderOpen size={16} />
+                  </IconButton>
+                </Tooltip>
+              </Paper>
             )}
-          </div>
-        ) : (
-          <div className="project-switcher">
-            <p className="sidebar-project" title={project.path}>{project.name}</p>
-            <button type="button" onClick={() => void openProject('')}>切换项目</button>
-          </div>
+          </Box>
         )}
 
-        {/* Every top-level view is here, grouped, and reachable whether or not a project is open: a page
-            that cannot work yet says so in its own empty state rather than disappearing from the nav. */}
-        <nav className="nav" aria-label="主导航">
+        {/* Navigation Groups */}
+        <Box
+          component="nav"
+          aria-label="主导航"
+          sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', px: 1.25, pb: 1 }}
+        >
           {NAV_GROUPS.map((group) => (
-            <div className="nav-group" key={group.label}>
-              <p className="nav-group-label">{group.label}</p>
-              <ul className="nav-list">
-                {group.entries.map((entry) => (
-                  <li key={`${entry.id}-${entry.label}`}>
-                    <button
-                      type="button"
-                      className={`nav-item${activeNavId === entry.id ? ' is-active' : ''}`}
-                      aria-current={activeNavId === entry.id ? 'page' : undefined}
-                      title={entry.title}
-                      onClick={() => setView(entry.id)}
+            <List
+              key={group.label}
+              dense
+              subheader={
+                !sidebarCollapsed ? (
+                  <ListSubheader
+                    disableSticky
+                    sx={{
+                      bgcolor: 'transparent',
+                      color: 'text.secondary',
+                      fontSize: '0.7rem',
+                      fontWeight: 600,
+                      letterSpacing: '0.04em',
+                      lineHeight: '28px',
+                      px: 1.5,
+                      mt: 0.5,
+                    }}
+                  >
+                    {group.label}
+                  </ListSubheader>
+                ) : (
+                  <Divider sx={{ my: 0.75 }} />
+                )
+              }
+            >
+              {group.entries.map((entry) => {
+                const selected = activeNavId === entry.id;
+                const badgeCount = entry.id === 'attachments' ? attachmentIssueCount : 0;
+                const button = (
+                  <ListItemButton
+                    key={entry.id}
+                    selected={selected}
+                    aria-current={selected ? 'page' : undefined}
+                    onClick={() => setView(entry.id)}
+                    sx={{
+                      justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
+                      px: sidebarCollapsed ? 1 : 1.75,
+                      py: 0.875,
+                      mb: 0.25,
+                    }}
+                  >
+                    <ListItemIcon
+                      sx={{
+                        minWidth: sidebarCollapsed ? 0 : 32,
+                        color: 'inherit',
+                        justifyContent: 'center',
+                      }}
                     >
-                      <Icon name={entry.icon} />
-                      <span className="nav-label">{entry.label}</span>
-                      {entry.id === 'attachments' && attachmentIssueCount > 0 && <span className="attachment-message-bubble" aria-label={`${attachmentIssueCount} 个附件需要处理`}>{attachmentIssueCount}</span>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
+                      <Badge color="error" badgeContent={badgeCount} max={99}>
+                        <Icon name={entry.icon} size={18} />
+                      </Badge>
+                    </ListItemIcon>
+                    {!sidebarCollapsed && (
+                      <ListItemText
+                        primary={entry.label} slotProps={{ primary: { variant: 'body2', noWrap: true, sx: { fontWeight: selected ? 600 : 500 } } }}
+                      />
+                    )}
+                  </ListItemButton>
+                );
+
+                return sidebarCollapsed ? (
+                  <Tooltip key={entry.id} title={entry.label} placement="right">
+                    {button}
+                  </Tooltip>
+                ) : (
+                  button
+                );
+              })}
+            </List>
           ))}
-        </nav>
+        </Box>
 
-        <div className="sidebar-footer">
-          <button
-            type="button"
-            className={`nav-item${view === 'settings' ? ' is-active' : ''}`}
-            aria-current={view === 'settings' ? 'page' : undefined}
-            title="部署、资源与应用设置"
-            onClick={() => setView('settings')}
-          >
-            <Icon name="settings" />
-            <span className="nav-label">设置</span>
-          </button>
-        </div>
-      </aside>
+        <Divider />
 
-      <div className="main">
-        <header className="topbar">
-          <div className="topbar-context">
-            <button type="button" className="history-back" aria-label="返回上一页" title="返回上一页" disabled={!navigation.canGoBack} onClick={() => void navigation.goBack()}><Icon name="collapse" /></button>
-            <p className="crumb">
-              <button type="button" className="crumb-link crumb-project" onClick={() => setView('dashboard')}>{project ? project.name : '未打开项目'}</button>
-              <span className="crumb-sep">/</span>
-              <button type="button" className="crumb-link crumb-page" onClick={() => setView(activeNavId)}>{currentEntry?.label ?? '编辑器'}</button>
-              {sectionLabel && <><span className="crumb-sep">/</span><span className="crumb-leaf">{sectionLabel}</span></>}
-              {view === 'editor' && document && (
-                <>
-                  <span className="crumb-sep">/</span>
-                  <span className="crumb-leaf">{document.title}</span>
-                </>
+        {/* Sidebar Footer: Theme Switcher + Settings */}
+        <Stack spacing={0.5} sx={{ p: 1.25, flexShrink: 0 }}>
+          <Tooltip title={`外观主题：${themeLabel}（点击切换）`} placement="right">
+            <ListItemButton
+              onClick={cyclePreference}
+              sx={{
+                justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
+                px: sidebarCollapsed ? 1 : 1.75,
+                py: 0.75,
+              }}
+            >
+              <ListItemIcon sx={{ minWidth: sidebarCollapsed ? 0 : 32, color: 'inherit', justifyContent: 'center' }}>
+                <ThemeIcon size={18} />
+              </ListItemIcon>
+              {!sidebarCollapsed && (
+                <ListItemText
+                  primary={themeLabel} slotProps={{ primary: { variant: 'body2', noWrap: true } }}
+                />
               )}
-            </p>
-          </div>
+            </ListItemButton>
+          </Tooltip>
 
-          <div className="topbar-actions">
+          <Tooltip title={sidebarCollapsed ? '设置' : ''} placement="right">
+            <ListItemButton
+              selected={view === 'settings'}
+              aria-current={view === 'settings' ? 'page' : undefined}
+              onClick={() => setView('settings')}
+              sx={{
+                justifyContent: sidebarCollapsed ? 'center' : 'flex-start',
+                px: sidebarCollapsed ? 1 : 1.75,
+                py: 0.75,
+              }}
+            >
+              <ListItemIcon sx={{ minWidth: sidebarCollapsed ? 0 : 32, color: 'inherit', justifyContent: 'center' }}>
+                <Icon name="settings" size={18} />
+              </ListItemIcon>
+              {!sidebarCollapsed && (
+                <ListItemText
+                  primary="设置" slotProps={{ primary: { variant: 'body2', noWrap: true, sx: { fontWeight: view === 'settings' ? 600 : 500 } } }}
+                />
+              )}
+            </ListItemButton>
+          </Tooltip>
+        </Stack>
+      </Paper>
+
+      {/* Main Column */}
+      <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {/* MD3 Top App Bar */}
+        <Box
+          component="header"
+          sx={(theme) => ({
+            height: 56,
+            px: 2.5,
+            flexShrink: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 2,
+            borderBottom: `1px solid ${theme.md3.outlineVariant}`,
+            bgcolor: theme.md3.surface,
+          })}
+        >
+          <Stack direction="row" spacing={1} sx={{ minWidth: 0, alignItems: "center" }}>
+            <Tooltip title="返回上一页">
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label="返回上一页"
+                  disabled={!navigation.canGoBack}
+                  onClick={() => void navigation.goBack()}
+                >
+                  <ArrowLeft size={18} />
+                </IconButton>
+              </span>
+            </Tooltip>
+
+            <Breadcrumbs aria-label="当前位置" sx={{ '& .MuiBreadcrumbs-ol': { flexWrap: 'nowrap' } }}>
+              <Link
+                component="button"
+                underline="hover"
+                color="text.secondary"
+                variant="body2"
+                onClick={() => setView('dashboard')}
+              >
+                {project ? project.name : '未打开项目'}
+              </Link>
+              <Link
+                component="button"
+                underline="hover"
+                color={sectionLabel || (view === 'editor' && document) ? 'text.secondary' : 'text.primary'}
+                variant="body2"
+                onClick={() => setView(activeNavId)} sx={{ fontWeight: sectionLabel || (view === 'editor' && document) ? 400 : 600 }}
+              >
+                {currentEntry?.label ?? '编辑器'}
+              </Link>
+              {sectionLabel && (
+                <Typography variant="body2" color="text.primary" noWrap sx={{ fontWeight: 600 }}>
+                  {sectionLabel}
+                </Typography>
+              )}
+              {view === 'editor' && document && (
+                <Typography variant="body2" color="text.primary" noWrap sx={{ maxWidth: 280, fontWeight: 600 }}>
+                  {document.title}
+                </Typography>
+              )}
+            </Breadcrumbs>
+          </Stack>
+
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexShrink: 0 }}>
             {view === 'editor' &&
               (previewState === 'running' ? (
-                <button type="button" className="site-preview-toggle" title="仅停止独立站点预览，不影响所见即所得编辑" disabled={previewBusy} onClick={() => void changePreview(false)}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  disabled={previewBusy}
+                  onClick={() => void changePreview(false)}
+                >
                   停止预览
-                </button>
+                </Button>
               ) : (
-                <button
-                  type="button"
-                  className="primary site-preview-toggle"
-                  title="启动独立站点预览；所见即所得编辑无需启动站点"
-                  onClick={() => void startPreview()}
+                <Button
+                  size="small"
+                  variant="contained"
                   disabled={!project || previewBusy || previewState === 'starting'}
+                  onClick={() => void startPreview()}
                 >
                   启动预览
-                </button>
+                </Button>
               ))}
-            <span className="save-status" role="status" aria-live="polite" aria-atomic="true">
-              <Chip tone={savedTone} title={savedLabel}>{savedLabel}</Chip>
-            </span>
+            <Box component="span" role="status" aria-live="polite" aria-atomic="true">
+              <Chip tone={savedTone} title={savedLabel}>
+                {savedLabel}
+              </Chip>
+            </Box>
             {autoBackup && (
               <Chip
                 tone={autoBackup.needs_acknowledgement ? 'warning' : 'neutral'}
                 title={autoBackup.description}
               >
                 {autoBackup.needs_acknowledgement
-                  ? '自动备份待确认(发现疑似凭据)'
+                  ? '自动备份待确认'
                   : autoBackup.decision.decision === 'due'
                     ? '自动备份即将执行'
                     : autoBackup.description}
@@ -896,152 +1196,237 @@ export default function App() {
                 {issues.length} 个索引问题
               </Chip>
             )}
-          </div>
-        </header>
+          </Stack>
+        </Box>
 
-        <div
+        {/* Scrollable Content Region */}
+        <Box
           key={view}
-          className={`content content--rise${view === 'preview' ? ' content--preview' : ''}${showingSiteInfo ? ' content--site-info' : ''}`}
+          className="content content--rise"
+          sx={{
+            flex: 1,
+            minHeight: 0,
+            overflow: view === 'preview' || view === 'editor' || showingSiteInfo ? 'hidden' : 'auto',
+            p: view === 'preview' ? 0 : view === 'editor' ? 2 : 3,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
         >
           <Feedback message={error} tone="error" title="出错了" />
 
           {view === 'dashboard' ? (
-            <Dashboard documents={documents} onSelect={(entry) => { void selectDocument(entry); }} />
+            <Dashboard documents={documents} onSelect={(entry) => void selectDocument(entry)} />
           ) : view === 'articles' ? (
-            <ContentManager kind="article" documents={documents} onDelete={deleteDocument} onCreate={() => void createDocument('article')} onSelect={(entry) => { void selectDocument(entry); }} />
-          ) : view === 'pages' ? (
-            <ContentManager kind="page" documents={documents} onDelete={deleteDocument} onCreate={() => void createDocument('page')} onSelect={(entry) => { void selectDocument(entry); }} />
-          ) : view === 'knowledge' ? (
-            <div className="knowledge-workspace page">
-              <ContentManager kind="knowledge" documents={documents} onDelete={deleteDocument} onCreate={() => void createDocument('knowledge')} onSelect={(entry) => { void selectDocument(entry); }} />
-              <LinkedKnowledgePanel key={project?.path ?? 'none'} enabled={project !== null} />
-            </div>
-          ) : view === 'attachments' ? (
-            <AttachmentPanel
-              key={project?.path ?? "no-project"}
-              onOpenSettings={() => { setSettingsSection("attachments"); setView("settings"); }}
-              enabled={project !== null}
-              onInsertMarkdown={(markdown) => {
-                // §13.3: the pool never rewrites an article. The Markdown is appended to the buffer here and the
-                // user saves when they choose, so adding a picture cannot edit a document by itself.
-                if (document) {
-                  setView('editor');
-                  const next = `${source.trimEnd()}\n\n${markdown}\n`;
-                  setSource(next);
-                  autosave.onChange(next);
-                  reportStatus('已将附件 Markdown 插入编辑器,保存后生效', 'success');
-                } else {
-                  reportStatus('请先打开一篇文章,再插入附件 Markdown', 'warning');
-                }
-              }}
+            <ContentManager
+              kind="article"
+              documents={documents}
+              onDelete={deleteDocument}
+              onCreate={() => createDocument('article')}
+              onSelect={(entry) => void selectDocument(entry)}
             />
+          ) : view === 'pages' ? (
+            <ContentManager
+              kind="page"
+              documents={documents}
+              onDelete={deleteDocument}
+              onCreate={() => createDocument('page')}
+              onSelect={(entry) => void selectDocument(entry)}
+            />
+          ) : view === 'knowledge' ? (
+            <Stack spacing={3} sx={{ maxWidth: 1000, width: '100%', mx: 'auto' }}>
+              <ContentManager
+                kind="knowledge"
+                documents={documents}
+                onDelete={deleteDocument}
+                onCreate={() => createDocument('knowledge')}
+                onSelect={(entry) => void selectDocument(entry)}
+              />
+              <LinkedKnowledgePanel key={project?.path ?? 'none'} enabled={project !== null} />
+            </Stack>
+          ) : view === 'attachments' ? (
+            <Box sx={{ maxWidth: 1120, width: '100%', mx: 'auto' }}>
+              <AttachmentPanel
+                key={project?.path ?? 'no-project'}
+                onOpenSettings={() => {
+                  setSettingsSection('attachments');
+                  setView('settings');
+                }}
+                enabled={project !== null}
+                onInsertMarkdown={(markdown) => {
+                  if (document) {
+                    setView('editor');
+                    const next = `${source.trimEnd()}\n\n${markdown}\n`;
+                    setSource(next);
+                    autosave.onChange(next);
+                    reportStatus('已将附件 Markdown 插入编辑器，保存后生效', 'success');
+                  } else {
+                    reportStatus('请先打开一篇文章，再插入附件 Markdown', 'warning');
+                  }
+                }}
+              />
+            </Box>
           ) : view === 'works' ? (
-            <div className="page page--panel">
+            <Box sx={{ maxWidth: 1080, width: '100%', mx: 'auto' }}>
               <WorksPanel enabled={project !== null} />
-            </div>
+            </Box>
           ) : view === 'backups' ? (
-            <div className="page page--panel">
+            <Box sx={{ maxWidth: 1000, width: '100%', mx: 'auto' }}>
               <BackupPanel enabled={project !== null} />
-            </div>
-
+            </Box>
           ) : view === 'navigation' ? (
             <NavigationPanel key={project?.path ?? 'no-project'} projectPath={project?.path ?? null} pages={documents} />
           ) : view === 'publish' ? (
-            <div className="page page--panel">
-              {/* `projectPath` is passed so the panel re-reads the install state when a DIFFERENT
-                  project is opened: the Rust side clears it with the project, and a panel that only
-                  watched `enabled` would keep showing the closed project's install. */}
+            <Box sx={{ maxWidth: 1000, width: '100%', mx: 'auto' }}>
               <PublishPanel
                 enabled={project !== null}
                 projectPath={project?.path ?? null}
-                                 onInitializeProject={async () => {
-                   try {
-                     const initialized = await api.initializeCurrentProject();
-                     setProject(initialized);
-                     setStatus('项目站点模板已初始化,正在刷新');
-                     await refresh();
-                   } catch (caught) {
-                     setError(describeError(caught));
-                   }
-                 }}
-                 onPublished={() => {
+                onInitializeProject={async () => {
+                  try {
+                    const initialized = await api.initializeCurrentProject();
+                    setProject(initialized);
+                    setStatus('项目站点模板已初始化，正在刷新');
+                    await refresh();
+                  } catch (caught) {
+                    setError(describeError(caught));
+                  }
+                }}
+                onPublished={() => {
                   void refresh();
                   setPreviewRevision((revision) => revision + 1);
-                  setStatus('发布完成,正在刷新预览');
+                  setStatus('发布完成，正在刷新预览');
                 }}
               />
-            </div>
+            </Box>
           ) : view === 'appearance' ? (
-            <div className="page page--panel settings-page">
-              <PageHeader title="外观" description="管理站点信息与站点美化" />
-              <div className="settings-tabs" role="group" aria-label="外观分类">
-                {([
-                  ['info', '站点信息'],
-                  ['beautify', '站点美化'],
-                  ['filing', '备案管理'],
-                ] as const).map(([key, label]) => (
-                  <button key={key} type="button" className={appearanceSection === key ? 'is-active' : ''} aria-pressed={appearanceSection === key} onClick={() => setAppearanceSection(key)}>{label}</button>
-                ))}
-              </div>
+            <Box
+              sx={{
+                display: 'flex',
+                flexDirection: 'column',
+                flex: 1,
+                minHeight: 0,
+                maxWidth: showingSiteInfo ? '100%' : 1040,
+                width: '100%',
+                mx: 'auto',
+              }}
+            >
+              <PageHeader title="外观" description="管理站点信息、动效与备案" />
+              <Tabs
+                value={appearanceSection}
+                onChange={(_, next) => setAppearanceSection(next)}
+                aria-label="外观分类"
+                sx={{ mb: 2, flexShrink: 0 }}
+              >
+                <Tab value="info" label="站点信息" />
+                <Tab value="beautify" label="站点美化" />
+                <Tab value="filing" label="备案管理" />
+              </Tabs>
               {appearanceSection === 'info' ? (
-                <div className="site-info-workspace">
-                  <div className="site-info-workspace__settings">
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: { xs: '1fr', xl: 'minmax(400px, 460px) minmax(0, 1fr)' },
+                    gap: 2.5,
+                    flex: 1,
+                    minHeight: 0,
+                    overflow: 'hidden',
+                  }}
+                >
+                  <Box sx={{ overflowY: 'auto', pr: 0.5 }}>
+                    <SiteSettingsPanel
+                      key={project?.path ?? 'no-project'}
+                      enabled={project !== null}
+                      projectPath={project?.path ?? null}
+                      mode="info"
+                      onEditHome={() => {
+                        const home = documents.find((entry) => entry.kind === 'page' && entry.slug === 'home');
+                        if (!home) {
+                          setError('找不到 slug 为 home 的页面');
+                          return;
+                        }
+                        void selectDocument(home);
+                      }}
+                      onDraftChange={setSiteDraft}
+                    />
+                  </Box>
+                  <Box sx={{ minHeight: 420, height: '100%', display: 'flex', flexDirection: 'column' }}>
+                    <PreviewPanel
+                      editorMode
+                      enabled={project !== null}
+                      preview={preview}
+                      busy={previewBusy || !previewReady}
+                      error={previewError}
+                      draftSettings={siteDraft}
+                      revision={previewRevision}
+                      onRetry={() => void startPreview()}
+                    />
+                  </Box>
+                </Box>
+              ) : (
+                <Box sx={{ overflowY: 'auto', flex: 1 }}>
                   <SiteSettingsPanel
                     key={project?.path ?? 'no-project'}
                     enabled={project !== null}
                     projectPath={project?.path ?? null}
-                    mode="info"
-                    onEditHome={() => {
-                      const home = documents.find((entry) => entry.kind === 'page' && entry.slug === 'home');
-                      if (!home) {
-                        setError('找不到 slug 为 home 的页面');
-                        return;
-                      }
-                       void selectDocument(home);
-                    }}
-                    onDraftChange={setSiteDraft}
+                    onlySection={appearanceSection}
                   />
-                  </div>
-                  <PreviewPanel editorMode enabled={project !== null} preview={preview} busy={previewBusy || !previewReady} error={previewError} draftSettings={siteDraft} revision={previewRevision} onRetry={() => void startPreview()} />
-                </div>
-              ) : (
+                </Box>
+              )}
+            </Box>
+          ) : view === 'settings' ? (
+            <Box sx={{ maxWidth: 1080, width: '100%', mx: 'auto' }}>
+              <PageHeader
+                title="设置"
+                description="部署、资源与应用配置"
+                actions={
+                  <Button variant="outlined" size="small" startIcon={<Paperclip size={15} />} onClick={() => setView('attachments')}>
+                    打开附件管理
+                  </Button>
+                }
+              />
+              <Tabs
+                value={settingsSection}
+                onChange={(_, next) => setSettingsSection(next)}
+                aria-label="设置分类"
+                sx={{ mb: 2.5 }}
+              >
+                <Tab value="site" label="站点设置" />
+                <Tab value="deploy" label="部署目标" />
+                <Tab value="attachments" label="附件存储" />
+                <Tab value="network-images" label="网络图片" />
+                <Tab value="backup" label="备份设置" />
+              </Tabs>
+
+              {settingsSection === 'site' && (
                 <SiteSettingsPanel
                   key={project?.path ?? 'no-project'}
                   enabled={project !== null}
                   projectPath={project?.path ?? null}
-                  onlySection={appearanceSection}
                 />
               )}
-            </div>
-          ) : view === 'settings' ? (
-            <div className="page page--panel settings-page">
-              <PageHeader title="设置" description="部署、资源与应用配置" />
-              <div className="settings-tabs" role="group" aria-label="设置分类">
-                {([
-                   ['site', '站点设置'],
-                   ['deploy', '部署目标'],
-                  ['attachments', '附件存储'],
-                  ['network-images', '网络图片'],
-                   ['backup', '备份设置'],
-
-                ] as const).map(([key, label]) => (
-                  <button key={key} type="button" className={settingsSection === key ? 'is-active' : ''} aria-pressed={settingsSection === key} onClick={() => setSettingsSection(key)}>{label}</button>
-                ))}
-              </div>
-              {settingsSection === 'site' && <SiteSettingsPanel key={project?.path ?? 'no-project'} enabled={project !== null} projectPath={project?.path ?? null} />}
-               {settingsSection === 'deploy' && <DeployPanel enabled={project !== null} />}
-              {settingsSection === 'attachments' && <AttachmentPanel key={project?.path ?? 'no-project'} enabled={project !== null} mode="settings" />}
-              {settingsSection === 'network-images' && <NetworkImagePanel key={project?.path ?? 'no-project'} enabled={project !== null} mode="settings" onInsertMarkdown={(markdown) => {
-                if (!document) { reportStatus('请先打开一篇文章，再插入网络图片', 'warning'); return; }
-                const next = `${source.trimEnd()}\n\n${markdown}\n`;
-                setSource(next); autosave.onChange(next); setView('editor'); reportStatus('已插入网络图片并返回编辑器', 'success');
-              }} />}
-               {settingsSection === 'backup' && <BackupPanel enabled={project !== null} mode="settings" />}
-
-              <div className="settings-resource-links">
-                <button type="button" onClick={() => setView('attachments')}><Icon name="clip" /> 打开附件管理</button>
-              </div>
-            </div>
+              {settingsSection === 'deploy' && <DeployPanel enabled={project !== null} />}
+              {settingsSection === 'attachments' && (
+                <AttachmentPanel key={project?.path ?? 'no-project'} enabled={project !== null} mode="settings" />
+              )}
+              {settingsSection === 'network-images' && (
+                <NetworkImagePanel
+                  key={project?.path ?? 'no-project'}
+                  enabled={project !== null}
+                  mode="settings"
+                  onInsertMarkdown={(markdown) => {
+                    if (!document) {
+                      reportStatus('请先打开一篇文章，再插入网络图片', 'warning');
+                      return;
+                    }
+                    const next = `${source.trimEnd()}\n\n${markdown}\n`;
+                    setSource(next);
+                    autosave.onChange(next);
+                    setView('editor');
+                    reportStatus('已插入网络图片并返回编辑器', 'success');
+                  }}
+                />
+              )}
+              {settingsSection === 'backup' && <BackupPanel enabled={project !== null} mode="settings" />}
+            </Box>
           ) : view === 'preview' ? (
             <PreviewPanel
               enabled={project !== null}
@@ -1052,164 +1437,193 @@ export default function App() {
               onRetry={() => void startPreview()}
             />
           ) : view === 'logs' ? (
-            <div className="page page--panel">
+            <Box sx={{ maxWidth: 1080, width: '100%', mx: 'auto' }}>
               <LogView enabled={project !== null} />
-            </div>
+            </Box>
           ) : view === 'editor' ? (
-            <div className="page page--workspace">
-              <div className={`workspace${document?.kind === 'article' && resourceSidebarOpen ? ' workspace--resources' : ''}`}>
-                <section className="pane">
-                  {document ? (
-                    <>
-                      <PageHeader
-                        title={KIND_LABEL[document.kind]}
-                        description={document.route}
+            <Box
+              sx={{
+                display: 'flex',
+                flex: 1,
+                minHeight: 0,
+                gap: 2,
+                overflow: 'hidden',
+              }}
+            >
+              <Box component="section" className="pane" sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                {document ? (
+                  <>
+                    <PageHeader
+                      level={2}
+                      title={KIND_LABEL[document.kind]}
+                      description={document.route}
+                      actions={
+                        <>
+                          <Button size="small" variant="outlined" onClick={() => setView('preview')}>
+                            打开站点预览
+                          </Button>
+                          {document.kind === 'article' ? (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              aria-controls="document-resources"
+                              aria-expanded={resourceSidebarOpen}
+                              onClick={() => setResourceSidebarOpen((opened) => !opened)}
+                            >
+                              {resourceSidebarOpen ? '收起资源栏' : '展开资源栏'}
+                            </Button>
+                          ) : (
+                            <Button size="small" variant="outlined" onClick={() => setView('attachments')}>
+                              附件管理
+                            </Button>
+                          )}
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={() => {
+                              setSettingsSection('network-images');
+                              setView('settings');
+                            }}
+                          >
+                            网络图片
+                          </Button>
+                          {document.wip_state === 'draft' && (
+                            <Button size="small" variant="contained" onClick={() => void transition('publish_wip')}>
+                              发布 WIP
+                            </Button>
+                          )}
+                          {document.wip_state === 'published_wip' && (
+                            <>
+                              <Button size="small" variant="outlined" onClick={() => void transition('unpublish_wip')}>
+                                取消发布
+                              </Button>
+                              <Button size="small" variant="contained" onClick={() => void transition('finish')}>
+                                完成
+                              </Button>
+                            </>
+                          )}
+                          {document.wip_state === 'finished_with_history' && (
+                            <Chip tone="success" title="旧 WIP 地址会永久重定向到文章地址">
+                              历史 WIP 地址已重定向
+                            </Chip>
+                          )}
+                        </>
+                      }
+                    />
+
+                    {conflict && (
+                      <StateBlock
+                        tone="error"
+                        title="保存被拒绝：文件在磁盘上已改变"
+                        description={
+                          <Stack spacing={0.5}>
+                            <Typography variant="body2">{conflict.conflict_message}</Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              Veloct Blog 没有覆盖磁盘上的内容。你的编辑仍在编辑器里。
+                            </Typography>
+                          </Stack>
+                        }
                         actions={
-                          <div className="wip-controls">
-                            <button type="button" onClick={() => setView('preview')}>打开站点预览</button>
-                            {document.kind === 'article' ? <button type="button" aria-controls="document-resources" aria-expanded={resourceSidebarOpen} onClick={() => setResourceSidebarOpen(opened => !opened)}>{resourceSidebarOpen ? '收起资源栏' : '展开资源栏'}</button> : <button type="button" onClick={() => setView('attachments')}>附件管理</button>}
-                            <button type="button" onClick={() => { setSettingsSection('network-images'); setView('settings'); }}>网络图片</button>
-                            {document.wip_state === 'draft' && (
-                              <button
-                                type="button"
-                                className="primary"
-                                onClick={() => void transition('publish_wip')}
-                              >
-                                发布 WIP
-                              </button>
-                            )}
-                            {document.wip_state === 'published_wip' && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => void transition('unpublish_wip')}
-                                >
-                                  取消发布
-                                </button>
-                                <button
-                                  type="button"
-                                  className="primary"
-                                  onClick={() => void transition('finish')}
-                                >
-                                  完成
-                                </button>
-                              </>
-                            )}
-                            {document.wip_state === 'finished_with_history' && (
-                              <span className="muted" title="旧 WIP 地址会永久重定向到文章地址">
-                                历史 WIP 地址已重定向
-                              </span>
-                            )}
-                          </div>
+                          <>
+                            <Button size="small" variant="outlined" onClick={acceptDisk} disabled={!conflict.disk_source}>
+                              采用磁盘版本（放弃我的编辑）
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="contained"
+                              onClick={() => {
+                                setConflict(null);
+                                void autosave.saveNow();
+                              }}
+                            >
+                              保留我的编辑并重试
+                            </Button>
+                          </>
                         }
                       />
+                    )}
 
-                      {conflict && (
-                        <StateBlock
-                          tone="error"
-                          title="保存被拒绝:文件在磁盘上已改变"
-                          description={
-                            <>
-                              <p>{conflict.conflict_message}</p>
-                              <p className="muted">
-                                Veloct Blog 没有覆盖磁盘上的内容。你的编辑仍在编辑器里。
-                              </p>
-                            </>
-                          }
-                          actions={
-                            <>
-                              <button
-                                type="button"
-                                onClick={acceptDisk}
-                                disabled={!conflict.disk_source}
-                              >
-                                采用磁盘版本(放弃我的编辑)
-                              </button>
-                              <button
-                                type="button"
-                                className="primary"
-                                onClick={() => {
-                                  setConflict(null);
-                                  void autosave.saveNow();
-                                }}
-                              >
-                                保留我的编辑并重试
-                              </button>
-                            </>
-                          }
-                        />
-                      )}
-
-                      {document.diagnostics.length > 0 && (
-                        <StateBlock
-                          tone="warning"
-                          title="文档诊断"
-                          description={
-                            <ul className="bullet-list">
-                              {document.diagnostics.map((line) => (
-                                <li key={line}>{line}</li>
-                              ))}
-                            </ul>
-                          }
-                        />
-                      )}
-
-                      <div className="pane-body">
-                        <Editor
-                          key={`${project?.path}:${document.kind}:${document.id}`}
-                          ref={editorHandle}
-                          source={source}
-                          editable
-                          onChange={(next) => {
-                            setSource(next);
-                            autosave.onChange(next);
-                          }}
-                        />
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <PageHeader
-                        title="编辑"
-                        description="选择内容后直接在这里所见即所得写作，也可切换 MD 源码；查看网站效果请打开站点预览。"
+                    {document.diagnostics.length > 0 && (
+                      <StateBlock
+                        tone="warning"
+                        title="文档诊断"
+                        description={
+                          <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                            {document.diagnostics.map((line) => (
+                              <li key={line}>{line}</li>
+                            ))}
+                          </Box>
+                        }
                       />
-                      <div className="pane-body pane-body--center">
-                        <StateBlock
-                          tone="empty"
-                          title={project ? '还没有打开任何内容' : '还没有打开项目'}
-                          description={
-                            project
-                              ? '从左侧选择一篇内容,或新建一篇。'
-                              : '打开一个项目目录以开始。'
-                          }
-                        />
-                      </div>
-                    </>
-                  )}
-                </section>
-                {document?.kind === 'article' && <DocumentResourcePanel
+                    )}
+
+                    <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                      <Editor
+                        key={`${project?.path}:${document.kind}:${document.id}`}
+                        ref={editorHandle}
+                        source={source}
+                        editable
+                        onChange={(next) => {
+                          setSource(next);
+                          autosave.onChange(next);
+                        }}
+                      />
+                    </Box>
+                  </>
+                ) : (
+                  <Box sx={{ maxWidth: 720, width: '100%', mx: 'auto', pt: 4 }}>
+                    <PageHeader
+                      title="编辑"
+                      description="选择内容后直接在这里所见即所得写作，也可切换 MD 源码；查看网站效果请打开站点预览。"
+                    />
+                    <StateBlock
+                      tone="empty"
+                      title={project ? '还没有打开任何内容' : '还没有打开项目'}
+                      description={project ? '从左侧选择一篇内容，或新建一篇。' : '打开一个项目目录以开始。'}
+                    />
+                  </Box>
+                )}
+              </Box>
+
+              {document?.kind === 'article' && (
+                <DocumentResourcePanel
                   key={`${project?.path}:${document.id}`}
                   documentId={document.id}
                   source={source}
                   hidden={!resourceSidebarOpen}
-                  onInsertMarkdown={markdown => {
+                  onInsertMarkdown={(markdown) => {
                     if (!editorHandle.current) throw new Error('编辑器尚未就绪，请稍后重试。');
                     editorHandle.current.insertMarkdown(markdown);
                   }}
                   onOpenManager={() => setView('attachments')}
-                />}
-              </div>
-            </div>
+                />
+              )}
+            </Box>
           ) : null}
-        </div>
+        </Box>
 
-        <footer className="statusbar">
-          <span>{status}</span>
-          <span className="statusbar-end muted">
+        {/* Subtle Bottom Status Bar */}
+        <Box
+          component="footer"
+          sx={(theme) => ({
+            height: 30,
+            px: 2.5,
+            flexShrink: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            borderTop: `1px solid ${theme.md3.outlineVariant}`,
+            bgcolor: theme.md3.surfaceContainerLow,
+          })}
+        >
+          <Typography variant="caption" color="text.secondary" noWrap>
+            {status}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" noWrap>
             {project ? project.name : '未打开项目'}
-          </span>
-        </footer>
-      </div>
+          </Typography>
+        </Box>
+      </Box>
 
       <InputDialog
         open={creatingKind !== null}
@@ -1234,6 +1648,6 @@ export default function App() {
           if (creatingKind) void confirmCreateDocument(creatingKind, title);
         }}
       />
-    </div>
+    </Box>
   );
 }

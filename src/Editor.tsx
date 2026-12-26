@@ -1,13 +1,21 @@
-/**
- * The WYSIWYG / Markdown editor.
- *
- * Works on the body alone while preserving frontmatter byte-for-byte via `src/lib/frontmatter.ts`.
- * Provides clean Lucide icon toolbar, modal link/image insertion (no `window.prompt`), and a
- * collapsible metadata panel for editing title, category, tags, and summary safely.
- */
-
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
+import {
+  Box,
+  Button,
+  Chip,
+  Collapse,
+  Divider,
+  IconButton,
+  InputBase,
+  Paper,
+  Stack,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
+  Typography,
+} from '@mui/material';
 import {
   Bold,
   Code,
@@ -148,7 +156,11 @@ export default function Editor({
   );
 
   if (!editor) {
-    return <div className="editor-loading muted">正在加载编辑器…</div>;
+    return (
+      <Typography variant="body2" color="text.secondary" sx={{ p: 3 }}>
+        正在加载编辑器…
+      </Typography>
+    );
   }
 
   const openLinkDialog = () => {
@@ -163,115 +175,23 @@ export default function Editor({
   };
 
   const actions: ToolbarAction[] = [
-    {
-      icon: <Heading1 size={15} />,
-      title: '一级标题',
-      isActive: editor.isActive('heading', { level: 1 }),
-      run: () => editor.chain().focus().toggleHeading({ level: 1 }).run(),
-    },
-    {
-      icon: <Heading2 size={15} />,
-      title: '二级标题',
-      isActive: editor.isActive('heading', { level: 2 }),
-      run: () => editor.chain().focus().toggleHeading({ level: 2 }).run(),
-    },
-    {
-      icon: <Heading3 size={15} />,
-      title: '三级标题',
-      isActive: editor.isActive('heading', { level: 3 }),
-      run: () => editor.chain().focus().toggleHeading({ level: 3 }).run(),
-    },
-    {
-      icon: <Bold size={15} />,
-      title: '加粗',
-      isActive: editor.isActive('bold'),
-      run: () => editor.chain().focus().toggleBold().run(),
-    },
-    {
-      icon: <Italic size={15} />,
-      title: '斜体',
-      isActive: editor.isActive('italic'),
-      run: () => editor.chain().focus().toggleItalic().run(),
-    },
-    {
-      icon: <Strikethrough size={15} />,
-      title: '删除线',
-      isActive: editor.isActive('strike'),
-      run: () => editor.chain().focus().toggleStrike().run(),
-    },
-    {
-      icon: <Code size={15} />,
-      title: '行内代码',
-      isActive: editor.isActive('code'),
-      run: () => editor.chain().focus().toggleCode().run(),
-    },
-    {
-      icon: <FileCode2 size={15} />,
-      title: '代码块',
-      isActive: editor.isActive('codeBlock'),
-      run: () => editor.chain().focus().toggleCodeBlock().run(),
-    },
-    {
-      icon: <List size={15} />,
-      title: '无序列表',
-      isActive: editor.isActive('bulletList'),
-      run: () => editor.chain().focus().toggleBulletList().run(),
-    },
-    {
-      icon: <ListOrdered size={15} />,
-      title: '有序列表',
-      isActive: editor.isActive('orderedList'),
-      run: () => editor.chain().focus().toggleOrderedList().run(),
-    },
-    {
-      icon: <Quote size={15} />,
-      title: '引用',
-      isActive: editor.isActive('blockquote'),
-      run: () => editor.chain().focus().toggleBlockquote().run(),
-    },
-    {
-      icon: <Minus size={15} />,
-      title: '分隔线',
-      isActive: editor.isActive('horizontalRule'),
-      run: () => editor.chain().focus().setHorizontalRule().run(),
-    },
-    {
-      icon: <Table size={15} />,
-      title: '表格',
-      isActive: editor.isActive('table'),
-      run: () =>
-        editor
-          .chain()
-          .focus()
-          .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
-          .run(),
-    },
-    {
-      icon: <Link2 size={15} />,
-      title: '插入链接',
-      isActive: editor.isActive('link'),
-      run: openLinkDialog,
-    },
-    {
-      icon: <ImageIcon size={15} />,
-      title: '插入远程图片',
-      isActive: editor.isActive('image'),
-      run: openImageDialog,
-    },
-    {
-      icon: <Undo2 size={15} />,
-      title: '撤销',
-      isActive: false,
-      run: () => editor.chain().focus().undo().run(),
-      disabled: !editor.can().undo(),
-    },
-    {
-      icon: <Redo2 size={15} />,
-      title: '重做',
-      isActive: false,
-      run: () => editor.chain().focus().redo().run(),
-      disabled: !editor.can().redo(),
-    },
+    { icon: <Heading1 size={16} />, title: '一级标题', isActive: editor.isActive('heading', { level: 1 }), run: () => editor.chain().focus().toggleHeading({ level: 1 }).run() },
+    { icon: <Heading2 size={16} />, title: '二级标题', isActive: editor.isActive('heading', { level: 2 }), run: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
+    { icon: <Heading3 size={16} />, title: '三级标题', isActive: editor.isActive('heading', { level: 3 }), run: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
+    { icon: <Bold size={16} />, title: '加粗', isActive: editor.isActive('bold'), run: () => editor.chain().focus().toggleBold().run() },
+    { icon: <Italic size={16} />, title: '斜体', isActive: editor.isActive('italic'), run: () => editor.chain().focus().toggleItalic().run() },
+    { icon: <Strikethrough size={16} />, title: '删除线', isActive: editor.isActive('strike'), run: () => editor.chain().focus().toggleStrike().run() },
+    { icon: <Code size={16} />, title: '行内代码', isActive: editor.isActive('code'), run: () => editor.chain().focus().toggleCode().run() },
+    { icon: <FileCode2 size={16} />, title: '代码块', isActive: editor.isActive('codeBlock'), run: () => editor.chain().focus().toggleCodeBlock().run() },
+    { icon: <List size={16} />, title: '无序列表', isActive: editor.isActive('bulletList'), run: () => editor.chain().focus().toggleBulletList().run() },
+    { icon: <ListOrdered size={16} />, title: '有序列表', isActive: editor.isActive('orderedList'), run: () => editor.chain().focus().toggleOrderedList().run() },
+    { icon: <Quote size={16} />, title: '引用', isActive: editor.isActive('blockquote'), run: () => editor.chain().focus().toggleBlockquote().run() },
+    { icon: <Minus size={16} />, title: '分隔线', isActive: editor.isActive('horizontalRule'), run: () => editor.chain().focus().setHorizontalRule().run() },
+    { icon: <Table size={16} />, title: '表格', isActive: editor.isActive('table'), run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+    { icon: <Link2 size={16} />, title: '插入链接', isActive: editor.isActive('link'), run: openLinkDialog },
+    { icon: <ImageIcon size={16} />, title: '插入远程图片', isActive: editor.isActive('image'), run: openImageDialog },
+    { icon: <Undo2 size={16} />, title: '撤销', isActive: false, run: () => editor.chain().focus().undo().run(), disabled: !editor.can().undo() },
+    { icon: <Redo2 size={16} />, title: '重做', isActive: false, run: () => editor.chain().focus().redo().run(), disabled: !editor.can().redo() },
   ];
 
   const updateScalar = (key: string, value: string) => {
@@ -281,43 +201,73 @@ export default function Editor({
   };
 
   return (
-    <div className="wysiwyg">
-      <div className="editor-title-bar">
-        <input
-          className="editor-inline-title"
-          aria-label="文档标题"
+    <Paper
+      variant="outlined"
+      sx={(theme) => ({
+        flex: 1,
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        borderRadius: 4,
+        overflow: 'hidden',
+        bgcolor: theme.md3.surfaceContainer,
+      })}
+    >
+      {/* Title Row */}
+      <Stack
+        direction="row"
+        spacing={1.5}
+        sx={{ px: 2.5, py: 1.5, borderBottom: 1, borderColor: 'divider', alignItems: "center" }}
+      >
+        <InputBase
+          fullWidth
+          inputProps={{ 'aria-label': '文档标题', readOnly: !editable }}
           value={title}
-          readOnly={!editable}
           placeholder="输入文档标题…"
           onChange={(event) => updateScalar('title', event.target.value)}
+          sx={{
+            fontSize: '1.35rem',
+            fontWeight: 700,
+            letterSpacing: '-0.02em',
+            color: 'text.primary',
+          }}
         />
-        <button
-          type="button"
-          className={`editor-meta-toggle${metaOpen ? ' active' : ''}`}
+        <Button
+          size="small"
+          variant={metaOpen ? 'contained' : 'outlined'}
+          color={metaOpen ? 'secondary' : 'inherit'}
+          startIcon={<SlidersHorizontal size={15} />}
           onClick={() => setMetaOpen((open) => !open)}
           aria-expanded={metaOpen}
+          sx={{ flexShrink: 0 }}
         >
-          <SlidersHorizontal size={14} /> 属性与摘要
-        </button>
-      </div>
+          属性与摘要
+        </Button>
+      </Stack>
 
-      {metaOpen && (
-        <div className="editor-meta-drawer">
-          <div className="editor-meta-grid">
-            <label className="editor-meta-field">
-              <span>分类</span>
-              <input
+      {/* Collapsible Metadata Drawer */}
+      <Collapse in={metaOpen}>
+        <Box
+          sx={(theme) => ({
+            px: 2.5,
+            py: 2,
+            borderBottom: `1px solid ${theme.md3.outlineVariant}`,
+            bgcolor: theme.md3.surfaceContainerLow,
+          })}
+        >
+          <Stack spacing={1.5}>
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
+              <TextField
+                label="分类"
                 value={category}
-                readOnly={!editable}
+                slotProps={{ input: { readOnly: !editable } }}
                 placeholder="例如：技术笔记"
                 onChange={(event) => updateScalar('category', event.target.value)}
               />
-            </label>
-            <label className="editor-meta-field">
-              <span>标签（逗号分隔）</span>
-              <input
+              <TextField
+                label="标签（逗号分隔）"
                 value={tagsDraft}
-                readOnly={!editable}
+                slotProps={{ input: { readOnly: !editable } }}
                 placeholder="例如：Rust, Astro, 随笔"
                 onChange={(event) => {
                   const raw = event.target.value;
@@ -331,15 +281,14 @@ export default function Editor({
                   onChange(nextSource);
                 }}
               />
-            </label>
-          </div>
-          <div className="summary-editor">
-            <label htmlFor="document-summary">摘要</label>
-            <textarea
+            </Stack>
+            <TextField
               id="document-summary"
-              rows={2}
+              label="摘要"
+              multiline
+              minRows={2}
               value={summary}
-              readOnly={!editable}
+              slotProps={{ input: { readOnly: !editable } }}
               placeholder="填写文章或页面摘要（用于列表卡片与 SEO）"
               onChange={(event) => {
                 const nextSource = replaceSummary(sourceRef.current, event.target.value);
@@ -347,51 +296,84 @@ export default function Editor({
                 onChange(nextSource);
               }}
             />
-          </div>
-          {fields.length > 0 && (
-            <div className="frontmatter-strip" title="只读元数据（ID、状态与时间戳等自动维护）">
-              {fields
-                .filter((f) => !['title', 'summary', 'category', 'tags'].includes(f.key))
-                .map((field) => (
-                  <span key={field.key} className={`fm ${field.key}`}>
-                    <span className="fm-key">{field.key}</span>
-                    <span className="fm-value">{field.value || '—'}</span>
-                  </span>
-                ))}
-            </div>
-          )}
-        </div>
-      )}
+            {fields.length > 0 && (
+              <Stack direction="row" spacing={0.75} useFlexGap title="只读元数据（ID、状态与时间戳等自动维护）" sx={{ flexWrap: "wrap" }}>
+                {fields
+                  .filter((f) => !['title', 'summary', 'category', 'tags'].includes(f.key))
+                  .map((field) => (
+                    <Chip
+                      key={field.key}
+                      size="small"
+                      variant="outlined"
+                      label={`${field.key}: ${field.value || '—'}`}
+                      sx={{ fontFamily: 'monospace', fontSize: '0.72rem' }}
+                    />
+                  ))}
+              </Stack>
+            )}
+          </Stack>
+        </Box>
+      </Collapse>
 
-      <div className="toolbar">
-        {actions.map((action) => (
-          <button
-            type="button"
-            key={action.title}
-            title={action.title}
-            aria-label={action.title}
-            className={action.isActive ? 'active' : ''}
-            disabled={action.disabled ?? false}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={action.run}
-          >
-            {action.icon}
-          </button>
-        ))}
-        <button
-          type="button"
-          className={markdownView ? 'active' : ''}
-          title="查看 / 编辑原始 Markdown"
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => setMarkdownView((showing) => !showing)}
+      {/* MD3 Toolbar */}
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        sx={[{ alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }, (theme) => ({
+          px: 1.5,
+          py: 0.75,
+          borderBottom: `1px solid ${theme.md3.outlineVariant}`,
+          bgcolor: theme.md3.surfaceContainerLow,
+        })]}
+      >
+        <Stack direction="row" spacing={0.25} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
+          {actions.map((action) => (
+            <Tooltip key={action.title} title={action.title}>
+              <span>
+                <IconButton
+                  size="small"
+                  aria-label={action.title}
+                  disabled={markdownView || (action.disabled ?? false)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={action.run}
+                  sx={(theme) => ({
+                    borderRadius: 2,
+                    bgcolor: action.isActive ? theme.md3.secondaryContainer : 'transparent',
+                    color: action.isActive ? theme.md3.onSecondaryContainer : theme.md3.onSurfaceVariant,
+                  })}
+                >
+                  {action.icon}
+                </IconButton>
+              </span>
+            </Tooltip>
+          ))}
+        </Stack>
+
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          value={markdownView ? 'md' : 'wysiwyg'}
+          onChange={(_, next) => {
+            if (next) setMarkdownView(next === 'md');
+          }}
+          aria-label="编辑模式"
         >
-          MD
-        </button>
-      </div>
+          <ToggleButton value="wysiwyg" onMouseDown={(event) => event.preventDefault()}>
+            可视化
+          </ToggleButton>
+          <ToggleButton value="md" onMouseDown={(event) => event.preventDefault()}>
+            MD 源码
+          </ToggleButton>
+        </ToggleButtonGroup>
+      </Stack>
 
+      <Divider sx={{ display: 'none' }} />
+
+      {/* Editor Surface */}
       {markdownView ? (
-        <textarea
-          className="markdown-source"
+        <Box
+          component="textarea"
           ref={markdownInput}
           value={body}
           spellCheck={false}
@@ -401,9 +383,85 @@ export default function Editor({
             sourceRef.current = nextSource;
             onChange(nextSource);
           }}
+          sx={(theme) => ({
+            flex: 1,
+            width: '100%',
+            minHeight: 0,
+            resize: 'none',
+            border: 0,
+            outline: 'none',
+            p: 2.5,
+            fontFamily: '"JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace',
+            fontSize: '0.875rem',
+            lineHeight: 1.65,
+            bgcolor: theme.md3.surfaceContainerLowest,
+            color: theme.md3.onSurface,
+          })}
         />
       ) : (
-        <EditorContent editor={editor} className="editor-content" />
+        <Box
+          sx={(theme) => ({
+            flex: 1,
+            minHeight: 0,
+            overflowY: 'auto',
+            p: 3,
+            bgcolor: theme.md3.surfaceContainerLowest,
+            '& .ProseMirror': {
+              outline: 'none',
+              minHeight: '100%',
+              maxWidth: 820,
+              mx: 'auto',
+              fontSize: '0.96875rem',
+              lineHeight: 1.75,
+              color: theme.md3.onSurface,
+            },
+            '& .ProseMirror h1': { fontSize: '1.75rem', fontWeight: 700, mt: 2.5, mb: 1.25 },
+            '& .ProseMirror h2': { fontSize: '1.375rem', fontWeight: 700, mt: 2.25, mb: 1 },
+            '& .ProseMirror h3': { fontSize: '1.125rem', fontWeight: 600, mt: 1.75, mb: 0.75 },
+            '& .ProseMirror p': { my: 1.1 },
+            '& .ProseMirror a': { color: theme.md3.primary, textDecoration: 'underline' },
+            '& .ProseMirror blockquote': {
+              borderLeft: `3px solid ${theme.md3.primary}`,
+              pl: 2,
+              ml: 0,
+              color: theme.md3.onSurfaceVariant,
+            },
+            '& .ProseMirror code': {
+              bgcolor: theme.md3.surfaceContainerHigh,
+              px: 0.6,
+              py: 0.2,
+              borderRadius: '5px',
+              fontSize: '0.86em',
+            },
+            '& .ProseMirror pre': {
+              bgcolor: theme.md3.surfaceContainerLow,
+              border: `1px solid ${theme.md3.outlineVariant}`,
+              borderRadius: 2,
+              p: 2,
+              overflowX: 'auto',
+              '& code': { bgcolor: 'transparent', p: 0 },
+            },
+            '& .ProseMirror img': { maxWidth: '100%', borderRadius: 2, my: 1.5 },
+            '& .ProseMirror table': {
+              width: '100%',
+              borderCollapse: 'collapse',
+              my: 1.5,
+              '& th, & td': {
+                border: `1px solid ${theme.md3.outlineVariant}`,
+                p: 1,
+                textAlign: 'left',
+              },
+              '& th': { bgcolor: theme.md3.surfaceContainerLow, fontWeight: 600 },
+            },
+            '& .ProseMirror hr': {
+              border: 0,
+              borderTop: `1px solid ${theme.md3.outlineVariant}`,
+              my: 2.5,
+            },
+          })}
+        >
+          <EditorContent editor={editor} />
+        </Box>
       )}
 
       <InputDialog
@@ -423,6 +481,6 @@ export default function Editor({
           setDialogMode(null);
         }}
       />
-    </div>
+    </Paper>
   );
 }

@@ -1,29 +1,21 @@
-// The works panel (handoff.md section 10).
-//
-// Section 10's whole model — `works/<stable-id>/work.json` plus the sibling `site/`, imported from a
-// ZIP or a folder, shown on a poster wall, with the body running on its own origin — existed only in
-// `veloct-content`'s tests until this panel and the commands behind it. PROCESSING.md section 5.9
-// records exactly that gap, and this is the window half of closing it.
-//
-// Three things this panel deliberately does NOT do:
-//
-//  * **It does not edit the body.** The body is a truth source that lives in Git; the panel imports it,
-//    exports it and removes it, and never rewrites a file inside `site/`.
-//  * **It does not generate a poster.** `handoff.md` section 10.3 wants a screenshot and this build has
-//    no headless browser, so the panel takes the file the user chose and says so. Inventing a capture
-//    would be a fake success, which section 20 forbids.
-//  * **It does not import before showing the plan.** `planWorkImport` writes nothing, so the entry
-//    file, the file count, the size warning and the skipped directories are shown first.
-//
-// Every rule the panel applies lives in `src/lib/workForm.ts` and is covered by
-// `tests/workForm.test.ts`, because this repository has no React test renderer: a rule that lives in
-// JSX is a rule nothing checks.
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Feedback } from './components/Notifications';
-import { Card, PageHeader, StateBlock } from './components/ui';
 import { open } from '@tauri-apps/plugin-dialog';
-
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  Collapse,
+  Divider,
+  Paper,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { Download, FolderOpen, Image as ImageIcon, Pencil, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { Feedback } from './components/Notifications';
+import { ConfirmDialog } from './components/ActionDialogs';
+import { Card, PageHeader, StateBlock } from './components/ui';
 import {
   api,
   describeError,
@@ -48,11 +40,9 @@ import {
 } from './lib/workForm';
 
 interface Props {
-  /** The projects section 10 needs an open project: a work's truth source is a file IN one. */
   enabled: boolean;
 }
 
-/** The poster preview URL for a work, or `null` when nothing will be emitted for it. */
 function posterUrl(work: WorkView): string | null {
   return work.screenshot_url;
 }
@@ -64,42 +54,22 @@ export default function WorksPanel({ enabled }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // ---- Import (section 10.2) ------------------------------------------------------------------
   const [sourcePath, setSourcePath] = useState('');
   const [sourceKind, setSourceKind] = useState<'zip' | 'folder'>('folder');
   const [importTitle, setImportTitle] = useState('');
   const [importAuthor, setImportAuthor] = useState('');
-  /** The plan the user has SEEN, with the key it was computed from so it cannot go stale. */
   const [plan, setPlan] = useState<{ key: string; value: WorkImportPlanView } | null>(null);
   const [lastImport, setLastImport] = useState<WorkImportOutcomeView | null>(null);
 
-  // ---- Metadata editing -----------------------------------------------------------------------
   const [editing, setEditing] = useState<{ id: string; draft: WorkDraft } | null>(null);
-  /**
-   * The CRATE's ruling on the draft, or `null` when it can be saved.
-   *
-   * It arrives from the `validate_work_metadata` command rather than from a copy of the rules in the window
-   * (PROCESSING.md §5.10.1). The effect below asks on every change, debounced; the save path asks again,
-   * because a debounce is a delay and not a guarantee.
-   */
   const [saveReason, setSaveReason] = useState<string | null>(null);
 
-  // ---- Poster image (section 10.1's `preview/`) ------------------------------------------------
   const [posterTarget, setPosterTarget] = useState<string | null>(null);
   const [posterPath, setPosterPath] = useState('');
   const [posterProblem, setPosterProblem] = useState<string | null>(null);
   const [posterLimit, setPosterLimit] = useState(DEFAULT_SCREENSHOT_LIMIT);
-  /**
-   * Whether the chosen path came from the file picker, so the window KNOWS the file's name and size.
-   *
-   * A path typed by hand cannot be read by the window, so the format and size checks only run on a
-   * file it was handed; a typed path is sent and the crate reports a missing or unusable file. That
-   * is the honest split rather than a refusal based on a guess.
-   */
   const [posterChosen, setPosterChosen] = useState(false);
-
-  /** The work whose removal is being confirmed. An inline step, so it cannot be dismissed by accident. */
-  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<WorkView | null>(null);
 
   const reload = useCallback(async () => {
     if (!enabled) return;
@@ -116,15 +86,12 @@ export default function WorksPanel({ enabled }: Props) {
     void reload();
   }, [reload]);
 
-  // The poster ceiling comes from the crate rather than from a constant in the window, so the panel
-  // cannot advertise a size the crate then refuses.
   useEffect(() => {
     if (!enabled) return;
     void (async () => {
       try {
         setPosterLimit(await api.workScreenshotLimit());
       } catch {
-        // A failed read leaves the crate's documented default in place rather than a guess.
         setPosterLimit(DEFAULT_SCREENSHOT_LIMIT);
       }
     })();
@@ -148,19 +115,16 @@ export default function WorksPanel({ enabled }: Props) {
     [reload],
   );
 
-  // ---- Import ---------------------------------------------------------------------------------
-
   const currentPlanKey = useMemo(
     () => planKey({ path: sourcePath, kind: sourceKind, title: importTitle }),
     [sourcePath, sourceKind, importTitle],
   );
   const seenPlan = plan && plan.key === currentPlanKey ? plan.value : null;
 
-  /** Inspect a source without importing it, so the confirmation is about a real plan. */
   const inspect = useCallback(
     async (path: string, kind: 'zip' | 'folder') => {
       if (!importTitle.trim()) {
-        setError('请先填写作品名称,预览需要一个标题来计算地址片段。');
+        setError('请先填写作品名称，预览需要一个标题来计算地址片段。');
         setPlan(null);
         return;
       }
@@ -176,8 +140,6 @@ export default function WorksPanel({ enabled }: Props) {
         });
         setPlan({ key: planKey({ path, kind, title: importTitle }), value });
         if (!importAuthor.trim() && value.metadata.author) {
-          // The plan carries the author the crate used, so an empty field is filled from what actually
-          // happened rather than left for the user to wonder about.
           setImportAuthor(value.metadata.author);
         }
       } catch (caught) {
@@ -206,8 +168,6 @@ export default function WorksPanel({ enabled }: Props) {
         );
         const path = typeof chosen === 'string' ? chosen : Array.isArray(chosen) ? chosen[0] : null;
         if (!path) return;
-        // What the path IS decides the kind, rather than what the button said: a folder named
-        // `demo.zip` must not be handed to a ZIP reader.
         const described = await api.describeWorkSource(path);
         setSourcePath(described.path);
         setSourceKind(described.kind);
@@ -229,8 +189,6 @@ export default function WorksPanel({ enabled }: Props) {
 
   const doImport = () =>
     run(async () => {
-      // The plan has already been shown and the crate re-validates everything it was told, so this
-      // sends the same inputs the plan was computed from and reports whatever the crate says.
       const outcome = await api.importWork({
         sourcePath,
         sourceKind,
@@ -241,9 +199,7 @@ export default function WorksPanel({ enabled }: Props) {
       setPlan(null);
       setSourcePath('');
       setImportTitle('');
-    }, '作品已导入。作品本体是真相源,会随 Git 一起提交;构建时进入 dist/works。');
-
-  // ---- Metadata editing -----------------------------------------------------------------------
+    }, '作品已导入。作品本体是真相源，会随 Git 一起提交；构建时进入 dist/works。');
 
   const beginEdit = (work: WorkView) => {
     setError(null);
@@ -252,9 +208,7 @@ export default function WorksPanel({ enabled }: Props) {
   };
 
   const setDraftField = (key: keyof WorkDraft, value: string) => {
-    setEditing((current) =>
-      current ? { ...current, draft: { ...current.draft, [key]: value } } : current,
-    );
+    setEditing((current) => (current ? { ...current, draft: { ...current.draft, [key]: value } } : current));
   };
 
   const currentWork = useMemo(
@@ -263,12 +217,6 @@ export default function WorksPanel({ enabled }: Props) {
   );
   const dirty = editing && currentWork ? draftIsDirty(editing.draft, currentWork) : false;
 
-  /**
-   * Ask the crate whether this draft may be saved, WITHOUT saving it.
-   *
-   * This is what replaced the window's copy of `WorkMetadata::validate`. The object asked about is exactly the
-   * object the save would write (`metadataFromDraft`), so the answer cannot be about a different shape.
-   */
   useEffect(() => {
     if (!editing || !currentWork) {
       setSaveReason(null);
@@ -277,11 +225,9 @@ export default function WorksPanel({ enabled }: Props) {
     let live = true;
     setSaveReason(null);
     const handle = window.setTimeout(() => {
-      void validateWorkDraft(editing.draft, currentWork.metadata, api.validateWorkMetadata).then(
-        (reason) => {
-          if (live) setSaveReason(reason);
-        },
-      );
+      void validateWorkDraft(editing.draft, currentWork.metadata, api.validateWorkMetadata).then((reason) => {
+        if (live) setSaveReason(reason);
+      });
     }, 250);
     return () => {
       live = false;
@@ -292,22 +238,12 @@ export default function WorksPanel({ enabled }: Props) {
   const saveMetadata = () =>
     run(async () => {
       if (!editing) return;
-      if (!currentWork) throw new Error('这个作品已经不在列表里了,请刷新后重试。');
-      // Asked AGAIN here, rather than trusting the debounced hint: a save must never be sent on a draft the
-      // crate has not accepted, and the crate's message is what the user sees either way.
-      const reason = await validateWorkDraft(
-        editing.draft,
-        currentWork.metadata,
-        api.validateWorkMetadata,
-      );
+      if (!currentWork) throw new Error('这个作品已经不在列表里了，请刷新后重试。');
+      const reason = await validateWorkDraft(editing.draft, currentWork.metadata, api.validateWorkMetadata);
       if (reason) throw new Error(reason);
-      // The whole metadata object is sent back, so a field this form does not show keeps its value — and it is
-      // built by the SAME function the validation above used, so the two cannot judge different objects.
       await api.updateWork(editing.id, metadataFromDraft(editing.draft, currentWork.metadata));
       setEditing(null);
     }, '作品元数据已保存。稳定 ID 与导入来源不会被改动。');
-
-  // ---- Poster image ---------------------------------------------------------------------------
 
   const choosePoster = useCallback(async () => {
     setError(null);
@@ -323,8 +259,6 @@ export default function WorksPanel({ enabled }: Props) {
       if (!path) return;
       setPosterPath(path);
       setPosterProblem(null);
-      // The picker does not report a size, so the format check waits for the `<input type="file">`
-      // reading, and the crate reports a file it cannot use.
       setPosterChosen(false);
     } catch (caught) {
       setError(describeError(caught));
@@ -351,9 +285,8 @@ export default function WorksPanel({ enabled }: Props) {
       setPosterPath('');
       setPosterChosen(false);
       setPosterTarget(null);
-    }, '封面截图已保存到作品的 preview/ 目录,构建时会输出到 /work-previews/<地址>/screenshot.webp。');
+    }, '封面截图已保存到作品的 preview/ 目录，构建时会输出到 /work-previews/<地址>/screenshot.webp。');
 
-  /** Check a poster the browser handed us, so an unusable file is refused before the copy. */
   const checkPosterFile = useCallback(
     (name: string, bytes: number) => {
       setPosterChosen(true);
@@ -362,15 +295,9 @@ export default function WorksPanel({ enabled }: Props) {
     [posterLimit],
   );
 
-  // ---- Export and removal ---------------------------------------------------------------------
-
   const doExport = (work: WorkView) =>
     run(async () => {
-      const chosen = await open({
-        directory: true,
-        multiple: false,
-        title: '选择导出目录',
-      });
+      const chosen = await open({ directory: true, multiple: false, title: '选择导出目录' });
       const directory = typeof chosen === 'string' ? chosen : Array.isArray(chosen) ? chosen[0] : null;
       if (!directory) return;
       const separator = directory.includes('\\') ? '\\' : '/';
@@ -382,387 +309,347 @@ export default function WorksPanel({ enabled }: Props) {
   const doRemove = (work: WorkView) =>
     run(async () => {
       await api.removeWork(work.metadata.id);
-      setConfirmRemove(null);
+      setPendingRemove(null);
       if (editing?.id === work.metadata.id) setEditing(null);
-    }, '作品已删除。作品本体属于 Git,请提交这次删除。');
+    }, '作品已删除。作品本体属于 Git，请提交这次删除。');
 
   if (!enabled) {
-    return (
-      <div className="works-panel admin-panel">
-        <p className="muted">打开一个项目后可以管理作品。</p>
-      </div>
-    );
+    return <StateBlock tone="empty" title="未打开项目" description="打开一个项目后可以管理作品。" />;
   }
 
   return (
-    <div className="works-panel admin-panel">
+    <Box>
       <PageHeader
         title="作品管理"
         description={`收集与展示你的作品。共 ${works.length} 个，其中 ${servable} 个会进入构建。`}
-        actions={<button type="button" onClick={() => void reload()} disabled={busy}>刷新</button>}
+        actions={
+          <Button size="small" variant="outlined" startIcon={<RefreshCw size={15} />} onClick={() => void reload()} disabled={busy}>
+            刷新
+          </Button>
+        }
       />
 
       <Feedback message={error} tone="error" />
       <Feedback message={notice} tone="success" />
 
-      <Card className="works-import" title="导入作品" description="从文件夹或 ZIP 导入。先预览待导入的内容，再确认写入。">
-        <div className="row">
-          <label>
-            <span>作品名称</span>
-            <input
+      <Card title="导入作品" description="从文件夹或 ZIP 导入。先预览待导入的内容，再确认写入。">
+        <Stack spacing={2}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.75 }}>
+            <TextField
+              label="作品名称"
+              placeholder="Demo Counter"
               value={importTitle}
+              slotProps={{ htmlInput: { spellCheck: false } }}
               onChange={(event) => {
                 setImportTitle(event.target.value);
                 setPlan(null);
               }}
-              placeholder="Demo Counter"
-              spellCheck={false}
             />
-          </label>
-          <label>
-            <span>作者</span>
-            <input
-              value={importAuthor}
-              onChange={(event) => setImportAuthor(event.target.value)}
+            <TextField
+              label="作者"
               placeholder="留空则使用项目默认作者"
-              spellCheck={false}
+              value={importAuthor}
+              slotProps={{ htmlInput: { spellCheck: false } }}
+              onChange={(event) => setImportAuthor(event.target.value)}
             />
-          </label>
-        </div>
+          </Box>
 
-        <div className="row">
-          <button type="button" onClick={() => void chooseSource('folder')} disabled={busy}>
-            选择文件夹…
-          </button>
-          <button type="button" onClick={() => void chooseSource('zip')} disabled={busy}>
-            选择 ZIP…
-          </button>
-        </div>
-
-        <div className="row">
-          <label className="grow">
-            <span>来源路径({sourceKind === 'zip' ? 'ZIP 文件' : '文件夹'})</span>
-            <input
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} sx={{ alignItems: { xs: 'stretch', sm: 'center' } }}>
+            <TextField
+              label={`来源路径（${sourceKind === 'zip' ? 'ZIP 文件' : '文件夹'}）`}
+              placeholder="D:/作品/demo-counter"
               value={sourcePath}
+              slotProps={{ htmlInput: { spellCheck: false } }}
               onChange={(event) => {
                 setSourcePath(event.target.value);
                 setPlan(null);
               }}
-              placeholder="D:/作品/demo-counter"
-              spellCheck={false}
             />
-          </label>
-          <button
-            type="button"
-            onClick={() => void inspect(sourcePath.trim(), sourceKind)}
-            disabled={busy || sourcePath.trim() === '' || importTitle.trim() === ''}
-            title="预演这次导入,不写入任何文件"
-          >
-            查看导入预览
-          </button>
-        </div>
+            <Button variant="outlined" startIcon={<FolderOpen size={15} />} onClick={() => void chooseSource('folder')} disabled={busy} sx={{ flexShrink: 0 }}>
+              选文件夹
+            </Button>
+            <Button variant="outlined" startIcon={<Upload size={15} />} onClick={() => void chooseSource('zip')} disabled={busy} sx={{ flexShrink: 0 }}>
+              选 ZIP
+            </Button>
+            <Button
+              variant="outlined"
+              onClick={() => void inspect(sourcePath.trim(), sourceKind)}
+              disabled={busy || sourcePath.trim() === '' || importTitle.trim() === ''}
+              sx={{ flexShrink: 0 }}
+            >
+              预览导入
+            </Button>
+          </Stack>
 
-        {/* Section 10.1: what the import will leave out is part of what the user is agreeing to. */}
-        {seenPlan && (
-          <div className="works-plan">
-            <p>
-              将导入 <strong>{seenPlan.title}</strong>,地址片段 <code>{seenPlan.slug}</code>,入口{' '}
-              <code>{seenPlan.entry}</code>,{seenPlan.file_count} 个文件,共{' '}
-              {formatBytes(seenPlan.total_bytes)}。
-            </p>
-            {seenPlan.stripped_prefix && (
-              <p className="muted">
-                已识别并会剥离外层目录 <code>{seenPlan.stripped_prefix}</code>,让作品本体在根路径提供。
-              </p>
-            )}
-            {skippedNote(seenPlan.skipped_directories) && (
-              <p className="muted">{skippedNote(seenPlan.skipped_directories)}</p>
-            )}
-            {seenPlan.unused_images.length > 0 && (
-              <p className="muted">
-                这些图片不会被当作封面截图:
-                {seenPlan.unused_images.map((image) => (
-                  <code key={image}>{image}</code>
-                ))}
-                。导入后可以用「设置封面」把它保存为 <code>preview/screenshot.webp</code>。
-              </p>
-            )}
-            {seenPlan.warning && <p className="works-warning">{seenPlan.warning.message}</p>}
-            {seenPlan.blocked_reason && <p className="works-error">{seenPlan.blocked_reason}</p>}
-          </div>
-        )}
+          {seenPlan && (
+            <Paper variant="outlined" sx={(theme) => ({ p: 2, borderRadius: 3, bgcolor: theme.md3.surfaceContainerLow })}>
+              <Stack spacing={1}>
+                <Typography variant="body2">
+                  将导入 <strong>{seenPlan.title}</strong>，地址片段 <code>{seenPlan.slug}</code>，入口{' '}
+                  <code>{seenPlan.entry}</code>，{seenPlan.file_count} 个文件，共 {formatBytes(seenPlan.total_bytes)}。
+                </Typography>
+                {seenPlan.stripped_prefix && (
+                  <Typography variant="caption" color="text.secondary">
+                    已识别并会剥离外层目录 <code>{seenPlan.stripped_prefix}</code>，让作品本体在根路径提供。
+                  </Typography>
+                )}
+                {skippedNote(seenPlan.skipped_directories) && (
+                  <Typography variant="caption" color="text.secondary">
+                    {skippedNote(seenPlan.skipped_directories)}
+                  </Typography>
+                )}
+                {seenPlan.unused_images.length > 0 && (
+                  <Typography variant="caption" color="text.secondary">
+                    这些图片不会被当作封面截图：{seenPlan.unused_images.join(', ')}。导入后可用「设置封面」保存为 preview/screenshot.webp。
+                  </Typography>
+                )}
+                {seenPlan.warning && <Alert severity="warning">{seenPlan.warning.message}</Alert>}
+                {seenPlan.blocked_reason && <Alert severity="error">{seenPlan.blocked_reason}</Alert>}
+              </Stack>
+            </Paper>
+          )}
 
-        {readiness.reason && <p className="muted hint">{readiness.reason}</p>}
+          {readiness.reason && (
+            <Typography variant="caption" color="text.secondary">
+              {readiness.reason}
+            </Typography>
+          )}
 
-        <button type="button" onClick={() => void doImport()} disabled={!readiness.ready}>
-          导入
-        </button>
+          <Box>
+            <Button variant="contained" onClick={() => void doImport()} disabled={!readiness.ready}>
+              导入作品
+            </Button>
+          </Box>
 
-        {lastImport && (
-          <p className="works-result">
-            已导入 <strong>{lastImport.work.metadata.title}</strong>({lastImport.files_written} 个文件,
-            {formatBytes(lastImport.total_bytes)})到 <code>{lastImport.directory}</code>。
-            {lastImport.warning && <span className="works-warning"> {lastImport.warning.message}</span>}
-          </p>
-        )}
+          {lastImport && (
+            <Alert severity="success">
+              已导入 <strong>{lastImport.work.metadata.title}</strong>（{lastImport.files_written} 个文件，
+              {formatBytes(lastImport.total_bytes)}）到 <code>{lastImport.directory}</code>。
+              {lastImport.warning ? ` ${lastImport.warning.message}` : ''}
+            </Alert>
+          )}
+        </Stack>
       </Card>
 
       <Card title="作品列表" description="管理作品信息、封面与发布状态。">
-        {works.length === 0 && <StateBlock tone="empty" title="还没有导入作品" description="从文件夹或 ZIP 导入第一个作品，预览后再确认。" />}
-        <ul className="works-list">
-          {works.map((work) => {
-            const blocked = servableReason(work);
-            const poster = posterUrl(work);
-            return (
-              <li key={work.metadata.id} data-work={work.metadata.id}>
-                <div className="works-row">
-                  <span className="works-poster" aria-hidden={poster === null}>
-                    {poster ? (
-                      <img src={poster} alt={`${work.metadata.title} 截图`} loading="lazy" />
-                    ) : (
-                      <span className="muted">暂无截图</span>
-                    )}
-                  </span>
-                  <span className="works-main">
-                    <span className="works-title">
-                      {work.metadata.title} <code>{work.metadata.slug}</code>
-                    </span>
-                    <span className="muted">
-                      {work.metadata.author || '(未填写作者)'} · {work.file_count} 个文件 ·{' '}
-                      {formatBytes(work.metadata.size_bytes)} · 入口 <code>{work.metadata.entry}</code>
-                    </span>
-                    {work.metadata.completed_at && (
-                      <span className="muted">完成于 {work.metadata.completed_at}</span>
-                    )}
-                    {work.metadata.tags.length > 0 && (
-                      <span className="muted">
-                        {work.metadata.tags.map((tag) => (
-                          <span key={tag} className="works-tag">
-                            #{tag}
-                          </span>
-                        ))}
-                      </span>
-                    )}
-                    {blocked && <span className="works-warning">{blocked}</span>}
-                    {work.screenshot_drift && (
-                      <span className="works-warning">
-                        封面文件存在,但 work.json 指向的路径不是 <code>preview/screenshot.webp</code>,
-                        构建只会输出这个固定路径。
-                      </span>
-                    )}
-                  </span>
-                  <span className="works-actions">
-                    <button type="button" onClick={() => beginEdit(work)} disabled={busy}>
-                      编辑元数据
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPosterTarget(work.metadata.id);
-                        setPosterPath('');
-                        setPosterChosen(false);
-                        setPosterProblem(null);
-                      }}
-                      disabled={busy}
+        {works.length === 0 ? (
+          <StateBlock tone="empty" title="还没有导入作品" description="从文件夹或 ZIP 导入第一个作品，预览后再确认。" />
+        ) : (
+          <Stack spacing={2}>
+            {works.map((work) => {
+              const blocked = servableReason(work);
+              const poster = posterUrl(work);
+              return (
+                <Paper
+                  key={work.metadata.id}
+                  data-work={work.metadata.id}
+                  variant="outlined"
+                  sx={(theme) => ({ p: 2, borderRadius: 3, bgcolor: theme.md3.surfaceContainerLow })}
+                >
+                  <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} sx={{ alignItems: { xs: 'stretch', md: 'flex-start' } }}>
+                    <Box
+                      sx={(theme) => ({
+                        width: { xs: '100%', md: 168 },
+                        height: 108,
+                        borderRadius: 2.5,
+                        overflow: 'hidden',
+                        flexShrink: 0,
+                        bgcolor: theme.md3.surfaceContainerLowest,
+                        border: `1px solid ${theme.md3.outlineVariant}`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      })}
                     >
-                      设置封面
-                    </button>
-                    <button type="button" onClick={() => void doExport(work)} disabled={busy}>
-                      导出 ZIP
-                    </button>
-                    {confirmRemove === work.metadata.id ? (
-                      <>
-                        <button
-                          type="button"
-                          className="danger"
-                          onClick={() => void doRemove(work)}
-                          disabled={busy}
-                        >
-                          确认删除作品本体
-                        </button>
-                        <button type="button" onClick={() => setConfirmRemove(null)} disabled={busy}>
-                          取消
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRemove(work.metadata.id)}
-                        disabled={busy}
-                      >
-                        删除
-                      </button>
-                    )}
-                  </span>
-                </div>
-
-                {posterTarget === work.metadata.id && (
-                  <div className="works-poster-form">
-                    <p className="muted">
-                      选择一个图片文件作为封面截图。它会被复制到作品的{' '}
-                      <code>preview/screenshot.webp</code>,随项目一起备份和提交。这个构建没有无头浏览器,
-                      因此不会自动截图（作品封面来自此处上传的预览图）。
-                    </p>
-                    <div className="row">
-                      <label className="grow">
-                        <span>图片路径</span>
-                        <input
-                          value={posterPath}
-                          onChange={(event) => {
-                            setPosterPath(event.target.value);
-                            setPosterProblem(null);
-                          }}
-                          placeholder="D:/截图/screenshot.webp"
-                          spellCheck={false}
+                      {poster ? (
+                        <Box
+                          component="img"
+                          src={poster}
+                          alt={`${work.metadata.title} 截图`}
+                          loading="lazy"
+                          sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                         />
-                      </label>
-                      <button type="button" onClick={() => void choosePoster()} disabled={busy}>
-                        选择图片…
-                      </button>
-                    </div>
-                    <p className="muted hint">
-                      上限 {formatBytes(posterLimit)};支持 webp / png / jpg。文件不会被重新编码。
-                    </p>
-                    {/* A picked file is checked here, so an unusable one is refused before the copy. */}
-                    <input
-                      type="file"
-                      accept=".webp,.png,.jpg,.jpeg"
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (file) checkPosterFile(file.name, file.size);
-                      }}
-                    />
-                    {posterProblem && <p className="works-warning">{posterProblem}</p>}
-                    {posterState.reason && <p className="muted hint">{posterState.reason}</p>}
-                    <div className="row">
-                      <button
-                        type="button"
-                        onClick={() => void savePoster()}
-                        disabled={busy || posterPath.trim() === ''}
-                      >
-                        保存封面
-                      </button>
-                      <button
-                        type="button"
+                      ) : (
+                        <Typography variant="caption" color="text.secondary">
+                          暂无截图
+                        </Typography>
+                      )}
+                    </Box>
+
+                    <Stack spacing={0.75} sx={{ flex: 1, minWidth: 0 }}>
+                      <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                        <Typography variant="subtitle1">{work.metadata.title}</Typography>
+                        <Chip size="small" variant="outlined" label={work.metadata.slug} sx={{ fontFamily: 'monospace' }} />
+                      </Stack>
+                      <Typography variant="caption" color="text.secondary">
+                        {work.metadata.author || '（未填写作者）'} · {work.file_count} 个文件 ·{' '}
+                        {formatBytes(work.metadata.size_bytes)} · 入口 <code>{work.metadata.entry}</code>
+                      </Typography>
+                      {work.metadata.completed_at && (
+                        <Typography variant="caption" color="text.secondary">
+                          完成于 {work.metadata.completed_at}
+                        </Typography>
+                      )}
+                      {work.metadata.tags.length > 0 && (
+                        <Stack direction="row" spacing={0.5} useFlexGap sx={{ flexWrap: "wrap" }}>
+                          {work.metadata.tags.map((tag) => (
+                            <Chip key={tag} size="small" variant="outlined" label={`#${tag}`} sx={{ height: 22 }} />
+                          ))}
+                        </Stack>
+                      )}
+                      {blocked && <Alert severity="warning" sx={{ py: 0.25 }}>{blocked}</Alert>}
+                      {work.screenshot_drift && (
+                        <Alert severity="warning" sx={{ py: 0.25 }}>
+                          封面文件存在，但 work.json 指向的路径不是 preview/screenshot.webp，构建只会输出该固定路径。
+                        </Alert>
+                      )}
+                    </Stack>
+
+                    <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexShrink: 0, flexWrap: "wrap" }}>
+                      <Button size="small" variant="outlined" startIcon={<Pencil size={14} />} onClick={() => beginEdit(work)} disabled={busy}>
+                        编辑
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={<ImageIcon size={14} />}
                         onClick={() => {
-                          setPosterTarget(null);
+                          setPosterTarget(work.metadata.id);
                           setPosterPath('');
                           setPosterChosen(false);
                           setPosterProblem(null);
                         }}
                         disabled={busy}
                       >
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                )}
+                        封面
+                      </Button>
+                      <Button size="small" variant="outlined" startIcon={<Download size={14} />} onClick={() => void doExport(work)} disabled={busy}>
+                        导出
+                      </Button>
+                      <Button size="small" variant="outlined" color="error" startIcon={<Trash2 size={14} />} onClick={() => setPendingRemove(work)} disabled={busy}>
+                        删除
+                      </Button>
+                    </Stack>
+                  </Stack>
 
-                {editing?.id === work.metadata.id && (
-                  <div className="works-edit">
-                    <div className="row">
-                      <label>
-                        <span>名称</span>
-                        <input
-                          value={editing.draft.title}
-                          onChange={(event) => setDraftField('title', event.target.value)}
+                  <Collapse in={posterTarget === work.metadata.id}>
+                    <Divider sx={{ my: 2 }} />
+                    <Stack spacing={1.5}>
+                      <Typography variant="body2" color="text.secondary">
+                        选择一个图片文件作为封面截图，将复制到 <code>preview/screenshot.webp</code>（上限{' '}
+                        {formatBytes(posterLimit)}，支持 webp / png / jpg）。
+                      </Typography>
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25}>
+                        <TextField
+                          label="图片路径"
+                          placeholder="D:/截图/screenshot.webp"
+                          value={posterPath}
+                          slotProps={{ htmlInput: { spellCheck: false } }}
+                          onChange={(event) => {
+                            setPosterPath(event.target.value);
+                            setPosterProblem(null);
+                          }}
                         />
-                      </label>
-                      <label>
-                        <span>作者</span>
-                        <input
-                          value={editing.draft.author}
-                          onChange={(event) => setDraftField('author', event.target.value)}
-                        />
-                      </label>
-                      <label>
-                        <span>地址片段</span>
-                        <input
-                          value={editing.draft.slug}
-                          onChange={(event) => setDraftField('slug', event.target.value)}
-                          spellCheck={false}
-                        />
-                      </label>
-                    </div>
-                    <div className="row">
-                      <label className="grow">
-                        <span>简介</span>
-                        <input
-                          value={editing.draft.summary}
-                          onChange={(event) => setDraftField('summary', event.target.value)}
-                        />
-                      </label>
-                      <label>
-                        <span>入口文件</span>
-                        <input
-                          value={editing.draft.entry}
-                          onChange={(event) => setDraftField('entry', event.target.value)}
-                          spellCheck={false}
-                        />
-                      </label>
-                    </div>
-                    <div className="row">
-                      <label>
-                        <span>完成时间(RFC 3339)</span>
-                        <input
-                          value={editing.draft.completedAt}
-                          onChange={(event) => setDraftField('completedAt', event.target.value)}
-                          placeholder="2026-02-14T00:00:00Z"
-                          spellCheck={false}
-                        />
-                      </label>
-                      <label>
-                        <span>封面路径(作品目录内)</span>
-                        <input
-                          value={editing.draft.cover}
-                          onChange={(event) => setDraftField('cover', event.target.value)}
-                          placeholder="preview/cover.webp"
-                          spellCheck={false}
-                        />
-                      </label>
-                    </div>
-                    <div className="row">
-                      <label className="grow">
-                        <span>标签(每行一个)</span>
-                        <textarea
-                          value={editing.draft.tags}
-                          onChange={(event) => setDraftField('tags', event.target.value)}
-                          rows={2}
-                        />
-                      </label>
-                      <label className="grow">
-                        <span>备注</span>
-                        <textarea
-                          value={editing.draft.notes}
-                          onChange={(event) => setDraftField('notes', event.target.value)}
-                          rows={2}
-                        />
-                      </label>
-                    </div>
-                    <p className="muted hint">
-                      稳定 ID <code>{work.metadata.id}</code> 与导入来源不会被修改:ID 就是目录名。
-                    </p>
-                    {saveReason && <p className="works-warning">{saveReason}</p>}
-                    <div className="row">
-                      <button
-                        type="button"
-                        onClick={() => void saveMetadata()}
-                        disabled={busy || saveReason !== null || !dirty}
-                      >
-                        保存元数据
-                      </button>
-                      <button type="button" onClick={() => setEditing(null)} disabled={busy}>
-                        取消
-                      </button>
-                      {!dirty && <span className="muted hint">没有改动。</span>}
-                    </div>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                        <Button variant="outlined" onClick={() => void choosePoster()} disabled={busy} sx={{ flexShrink: 0 }}>
+                          选择图片…
+                        </Button>
+                      </Stack>
+                      <input
+                        type="file"
+                        accept=".webp,.png,.jpg,.jpeg"
+                        onChange={(event) => {
+                          const file = event.target.files?.[0];
+                          if (file) checkPosterFile(file.name, file.size);
+                        }}
+                      />
+                      {posterProblem && <Alert severity="warning">{posterProblem}</Alert>}
+                      {posterState.reason && (
+                        <Typography variant="caption" color="text.secondary">
+                          {posterState.reason}
+                        </Typography>
+                      )}
+                      <Stack direction="row" spacing={1}>
+                        <Button size="small" variant="contained" onClick={() => void savePoster()} disabled={busy || posterPath.trim() === ''}>
+                          保存封面
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="text"
+                          onClick={() => {
+                            setPosterTarget(null);
+                            setPosterPath('');
+                            setPosterChosen(false);
+                            setPosterProblem(null);
+                          }}
+                          disabled={busy}
+                        >
+                          取消
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  </Collapse>
+
+                  <Collapse in={editing?.id === work.metadata.id}>
+                    {editing?.id === work.metadata.id && (
+                      <>
+                        <Divider sx={{ my: 2 }} />
+                        <Stack spacing={1.75}>
+                          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 1.5 }}>
+                            <TextField label="名称" value={editing.draft.title} onChange={(e) => setDraftField('title', e.target.value)} />
+                            <TextField label="作者" value={editing.draft.author} onChange={(e) => setDraftField('author', e.target.value)} />
+                            <TextField label="地址片段" value={editing.draft.slug} slotProps={{ htmlInput: { spellCheck: false } }} onChange={(e) => setDraftField('slug', e.target.value)} />
+                          </Box>
+                          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '2fr 1fr' }, gap: 1.5 }}>
+                            <TextField label="简介" value={editing.draft.summary} onChange={(e) => setDraftField('summary', e.target.value)} />
+                            <TextField label="入口文件" value={editing.draft.entry} slotProps={{ htmlInput: { spellCheck: false } }} onChange={(e) => setDraftField('entry', e.target.value)} />
+                          </Box>
+                          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>
+                            <TextField label="完成时间（RFC 3339）" placeholder="2026-02-14T00:00:00Z" value={editing.draft.completedAt} slotProps={{ htmlInput: { spellCheck: false } }} onChange={(e) => setDraftField('completedAt', e.target.value)} />
+                            <TextField label="封面路径（作品目录内）" placeholder="preview/cover.webp" value={editing.draft.cover} slotProps={{ htmlInput: { spellCheck: false } }} onChange={(e) => setDraftField('cover', e.target.value)} />
+                          </Box>
+                          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.5 }}>
+                            <TextField label="标签（每行一个）" multiline minRows={2} value={editing.draft.tags} onChange={(e) => setDraftField('tags', e.target.value)} />
+                            <TextField label="备注" multiline minRows={2} value={editing.draft.notes} onChange={(e) => setDraftField('notes', e.target.value)} />
+                          </Box>
+                          <Typography variant="caption" color="text.secondary">
+                            稳定 ID <code>{work.metadata.id}</code> 与导入来源不会被修改。
+                          </Typography>
+                          {saveReason && <Alert severity="warning">{saveReason}</Alert>}
+                          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                            <Button size="small" variant="contained" onClick={() => void saveMetadata()} disabled={busy || saveReason !== null || !dirty}>
+                              保存元数据
+                            </Button>
+                            <Button size="small" variant="text" onClick={() => setEditing(null)} disabled={busy}>
+                              取消
+                            </Button>
+                            {!dirty && (
+                              <Typography variant="caption" color="text.secondary">
+                                没有改动。
+                              </Typography>
+                            )}
+                          </Stack>
+                        </Stack>
+                      </>
+                    )}
+                  </Collapse>
+                </Paper>
+              );
+            })}
+          </Stack>
+        )}
       </Card>
-    </div>
+
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        title="确认删除作品本体"
+        description={`确定要永久删除作品「${pendingRemove?.metadata.title ?? ''}」吗？作品本体属于 Git，删除后请提交此次改动。`}
+        confirmLabel="确认删除"
+        danger
+        onCancel={() => setPendingRemove(null)}
+        onConfirm={() => {
+          if (pendingRemove) void doRemove(pendingRemove);
+        }}
+      />
+    </Box>
   );
 }

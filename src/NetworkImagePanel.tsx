@@ -1,25 +1,22 @@
-// The network image browser (`handoff.md` §13.14).
-//
-// §13.14's flow is *搜索 → 用户选择 → 直接写入远程 URL → Markdown*, and the promise it makes is as
-// important as the feature: **不进入附件缓存池,不下载,不再上传** — the image is a URL in the Markdown
-// and nothing else. So this panel never caches, never uploads, and never adds an attachment; it searches,
-// shows, and writes a line of Markdown.
-//
-// **Two sources are offered and a third is explained.** Pixabay's own terms forbid permanent hotlinking
-// and require images to be downloaded to the caller's own server, which is the opposite of what §13.14
-// prescribes, so the source is refused in the provider's own words rather than silently missing. See
-// PROCESSING.md §5.11.
-//
-// What the user must do is the provider's business, not this component's: whether the credit line is
-// optional is `attribution_optional`, which `veloct-attach` derives from the provider's terms, and
-// whether a download must be reported is `download_reported`. The panel renders both rather than
-// deciding either — every rule it applies lives in `src/lib/networkImageForm.ts`, because this
-// repository has no React test renderer and a rule in JSX is a rule nothing checks.
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  FormControlLabel,
+  Link,
+  Paper,
+  Stack,
+  Switch,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from '@mui/material';
+import { ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { Feedback } from './components/Notifications';
 import { Card, PageHeader, StateBlock } from './components/ui';
-
 import {
   api,
   describeError,
@@ -53,13 +50,9 @@ import {
 } from './lib/networkImageForm';
 
 interface Props {
-  /** A network image lands in a document, so the panel needs an open project like its neighbours. */
   enabled: boolean;
-  /** Resource browsing is separate from API-key configuration. */
   mode?: 'manage' | 'settings';
-  /** Opens the independent network-image settings view. */
   onOpenSettings?: () => void;
-  /** Called with the Markdown for a chosen image. The caller decides what to do with it. */
   onInsertMarkdown?: (markdown: string) => void;
 }
 
@@ -70,7 +63,6 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
   const [pageSize, setPageSize] = useState(0);
   const [page, setPage] = useState(1);
   const [found, setFound] = useState<ImageSearchView | null>(null);
-  // Topic browsing: the strip's list, the selected topic, and the title to name it in the header.
   const [topics, setTopics] = useState<NetworkImageTopicView[]>([]);
   const [selectedTopic, setSelectedTopic] = useState<string | null>(null);
   const [topicTitle, setTopicTitle] = useState('');
@@ -101,9 +93,6 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
   const current = options.offered.find((entry) => entry.source === active) ?? options.offered[0];
   const refusal = useMemo(() => refusedSummary(options.refused), [options.refused]);
 
-  // The page size follows the source's own default until the user picks one, and is clamped to the
-  // ceiling the crate reports. A source change also drops the topic strip: topics are Unsplash's, so a
-  // list fetched for one source must not be shown as another source's.
   useEffect(() => {
     setPageSize(current ? current.default_per_page : 0);
     setFound(null);
@@ -127,8 +116,6 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
     }
   }, []);
 
-  // ---- Keys (§12.2) ---------------------------------------------------------------------------
-
   const saveKey = () =>
     run(async () => {
       if (!current) return;
@@ -147,20 +134,13 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
       setSources(await api.networkImageSources());
     }, '密钥已从操作系统凭据库移除。');
 
-  // ---- Search ---------------------------------------------------------------------------------
-
   const readiness = searchReadiness({ source: current, query, busy });
-  // Topic browsing is Unsplash's alone, so its readiness is its own sentence rather than a second
-  // condition inside `searchReadiness`.
   const topicReadiness = topicsReadiness({ source: current, busy });
 
   const search = useCallback(
     (nextPage: number) =>
       run(async () => {
         if (!current) return;
-        // ONE decision about which endpoint a click sends, in the pure module: a non-empty keyword
-        // wins over the selected topic, and the per-page is the clamped one. This is the reference
-        // implementation's own precedence (docs/spec/03-upstream-facts.md §7.1).
         const intent = browseIntent({
           topic: selectedTopic,
           query,
@@ -183,13 +163,8 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
                 page: intent.page,
                 perPage: intent.perPage,
               });
-        // A page-2 request continues the list rather than replacing it, so "load more" appends. The
-        // mode is part of the identity, so switching between a topic and a keyword starts fresh.
         setFound((previous) =>
-          nextPage > 1 &&
-          previous &&
-          previous.source === result.source &&
-          previous.query === result.query
+          nextPage > 1 && previous && previous.source === result.source && previous.query === result.query
             ? { ...result, results: [...previous.results, ...result.results] }
             : result,
         );
@@ -198,7 +173,6 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
     [current, pageSize, query, run, selectedTopic],
   );
 
-  /** Open a topic's photos, which is the browse this panel adds beside the keyword search. */
   const openTopic = useCallback(
     async (topic: NetworkImageTopicView) => {
       setSelectedTopic(topic.id);
@@ -224,17 +198,8 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
       if (!current) return;
       const listed = await api.networkImageTopics(current.source);
       setTopics(listed);
-      // Nothing is auto-selected: a strip that opens a topic on its own would send a request the user
-      // did not ask for, and the plugin's own auto-select of the first topic is not copied here.
     }, null);
 
-  /**
-   * What the one button under the search box does, and why it is disabled.
-   *
-   * `browseAction` is the decision, in the pure module: the reference implementation's rule (a keyword
-   * wins over a selected topic) folded together with the search's readiness, so the button's label and
-   * its reason come from ONE place rather than from two conditions that could disagree.
-   */
   const searchAction = browseAction({
     source: current,
     query,
@@ -242,8 +207,6 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
     perPage: current ? pageSizeFor(current, pageSize) : 0,
     busy,
   });
-
-  // ---- Choosing -------------------------------------------------------------------------------
 
   const choose = (result: ImageResultView) =>
     run(async () => {
@@ -255,8 +218,6 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
         includeAttribution,
       });
       setLastChoice(chosen);
-      // The Markdown goes to the editor's buffer. The panel STAYS OPEN, unlike the attachment panel,
-      // because a browser is used for several picks in a row.
       if (onInsertMarkdown) onInsertMarkdown(chosen.markdown);
       setNotice(choiceNotice(chosen).text);
     }, null);
@@ -266,98 +227,107 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
   const toggle = found ? attributionToggle(found) : null;
 
   if (!enabled) {
-    return (
-      <div className="network-image-panel admin-panel">
-        <p className="muted">打开一个项目后可以浏览网络图片。</p>
-      </div>
-    );
+    return <StateBlock tone="empty" title="未打开项目" description="打开一个项目后可以浏览网络图片。" />;
   }
 
-
   return (
-    <div className="network-image-panel admin-panel">
+    <Box>
       <PageHeader
         level={mode === 'settings' ? 2 : 1}
         title={mode === 'settings' ? '网络图片设置与浏览' : '网络图片浏览'}
         description="寻找适合内容的图片。仅插入远程地址，不下载文件，也不加入本地附件池。"
-        actions={<button type="button" onClick={() => void reload()} disabled={busy}>刷新来源</button>}
+        actions={
+          <Button size="small" variant="outlined" startIcon={<RefreshCw size={15} />} onClick={() => void reload()} disabled={busy}>
+            刷新来源
+          </Button>
+        }
       />
 
       <Feedback message={error} tone="error" />
       <Feedback message={notice} tone="success" />
 
-      {/* A source the contract names but this build does not offer is a sentence, not a silence. */}
-      {refusal && <p className="network-image-warning">{refusal}</p>}
+      {refusal && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {refusal}
+        </Alert>
+      )}
 
       <Card title="图片来源" description="选择图片服务，并在需要时配置访问密钥。">
-        {options.offered.length === 0 && <p className="muted">当前构建没有可用的图片来源。</p>}
-        <div className="row">
-          {options.offered.map((entry) => (
-            <button
-              key={entry.source}
-              type="button"
-              className={entry.source === current?.source ? 'active' : ''}
-              onClick={() => setActive(entry.source)}
-              title={entry.attribution_rule}
-            >
-              {entry.label}
-              {hasKey(entry) ? '' : '(未配置密钥)'}
-            </button>
-          ))}
-        </div>
+        <Stack spacing={2}>
+          {options.offered.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              当前构建没有可用的图片来源。
+            </Typography>
+          ) : (
+            <Box>
+              <ToggleButtonGroup
+                exclusive
+                size="small"
+                value={current?.source ?? ''}
+                onChange={(_, next) => {
+                  if (next) setActive(next);
+                }}
+              >
+                {options.offered.map((entry) => (
+                  <ToggleButton key={entry.source} value={entry.source} title={entry.attribution_rule}>
+                    {entry.label}
+                    {hasKey(entry) ? '' : '（未配置密钥）'}
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+            </Box>
+          )}
 
-        {current && (
-          <>
-            <p className="muted hint">{current.notice}</p>
-            {credit && (
-              <p className={credit.required ? 'network-image-warning' : 'muted hint'}>
-                {credit.text}
-              </p>
-            )}
+          {current && (
+            <>
+              <Typography variant="caption" color="text.secondary">
+                {current.notice}
+              </Typography>
+              {credit && (
+                <Alert severity={credit.required ? 'warning' : 'info'}>{credit.text}</Alert>
+              )}
 
-            {/* §12.1: the window says whether a key is saved and never shows it. */}
-            {current.needs_key && (
-              <div className="row">
-                <label className="grow">
-                  <span>
-                    {current.label} 访问密钥{current.has_key ? '(已保存,可覆盖)' : ''}
-                  </span>
-                  <input
+              {current.needs_key && (
+                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { xs: 'stretch', sm: 'flex-start' } }}>
+                  <TextField
                     type="password"
+                    label={`${current.label} 访问密钥${current.has_key ? '（已保存，可覆盖）' : ''}`}
+                    placeholder={current.has_key ? '已保存；留空不会改动' : '粘贴 API Key'}
                     value={keyInput}
-                    onChange={(event) => setKeyInput(event.target.value)}
-                    placeholder={current.has_key ? '已保存;留空不会改动' : '粘贴 API Key'}
-                    spellCheck={false}
                     autoComplete="off"
+                    slotProps={{ htmlInput: { spellCheck: false } }}
+                    onChange={(event) => setKeyInput(event.target.value)}
                   />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => void saveKey()}
-                  disabled={busy || keyInput.trim() === ''}
-                >
-                  保存密钥
-                </button>
-                <button
-                  type="button"
-                  className="danger"
-                  onClick={() => void deleteKey()}
-                  disabled={busy || !current.has_key}
-                  title="从操作系统凭据库移除这个来源的密钥"
-                >
-                  删除密钥
-                </button>
-              </div>
-            )}
-          </>
-        )}
+                  <Button
+                    variant="contained"
+                    onClick={() => void saveKey()}
+                    disabled={busy || keyInput.trim() === ''}
+                    sx={{ flexShrink: 0 }}
+                  >
+                    保存密钥
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    color="error"
+                    onClick={() => void deleteKey()}
+                    disabled={busy || !current.has_key}
+                    sx={{ flexShrink: 0 }}
+                  >
+                    删除密钥
+                  </Button>
+                </Stack>
+              )}
+            </>
+          )}
+        </Stack>
       </Card>
 
       <Card title="搜索图片" description="按关键词寻找图片，插入前可调整替代文字与署名。">
-        <div className="row">
-          <label className="grow">
-            <span>关键词</span>
-            <input
+        <Stack spacing={1.5}>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { xs: 'stretch', sm: 'flex-start' } }}>
+            <TextField
+              label="关键词"
+              placeholder="例如：咖啡 桌面"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -366,173 +336,247 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && readiness.ready) void search(1);
               }}
-              placeholder="例如:咖啡 桌面"
-              spellCheck={false}
+              slotProps={{ htmlInput: { spellCheck: false } }}
             />
-          </label>
-          {current && (
-            <label>
-              <span>每页(上限 {current.max_per_page})</span>
-              <input
+            {current && (
+              <TextField
                 type="number"
-                min={1}
-                max={current.max_per_page}
+                label={`每页（上限 ${current.max_per_page}）`}
+                slotProps={{ htmlInput: { min: 1, max: current.max_per_page } }}
                 value={pageSize}
                 onChange={(event) => setPageSize(Number(event.target.value))}
+                sx={{ width: { xs: '100%', sm: 160 }, flexShrink: 0 }}
               />
-            </label>
+            )}
+            <Button
+              variant="contained"
+              startIcon={<Search size={15} />}
+              onClick={() => void search(1)}
+              disabled={!searchAction.ready}
+              title={searchAction.reason ?? searchAction.label}
+              sx={{ flexShrink: 0 }}
+            >
+              {searchAction.label}
+            </Button>
+          </Stack>
+          {searchAction.reason && (
+            <Typography variant="caption" color="text.secondary">
+              {searchAction.reason}
+            </Typography>
           )}
-          <button
-            type="button"
-            onClick={() => void search(1)}
-            disabled={!searchAction.ready}
-            title={searchAction.reason ?? searchAction.label}
-          >
-            {searchAction.label}
-          </button>
-        </div>
-        {/* A disabled button with no explanation is what §13.2.2's reason exists to prevent. */}
-        {searchAction.reason && <p className="muted hint">{searchAction.reason}</p>}
+        </Stack>
       </Card>
 
-      {/* Topic browsing, ADDED BESIDE the keyword search rather than instead of it: the clause
-          §13.14 states is met by the search above, and this is the browse mode the owner asked for.
-          A keyword in the box wins over the selected topic, which is the reference implementation's
-          own precedence. */}
-      <Card title="主题" description="浏览来源维护的主题；关键词搜索优先于已选主题。">
-        <div className="row">
-          <button
-            type="button"
-            onClick={() => void loadTopics()}
-            disabled={!topicReadiness.ready}
-            title={topicReadiness.reason ?? '读取主题'}
-          >
-            {topics.length > 0 ? '刷新主题' : '读取主题'}
-          </button>
-          {selectedTopic && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedTopic(null);
-                setTopicTitle('');
-                setFound(null);
-              }}
-              disabled={busy}
+      <Card title="主题浏览" description="浏览来源维护的主题；关键词搜索优先于已选主题。">
+        <Stack spacing={1.5}>
+          <Stack direction="row" spacing={1}>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => void loadTopics()}
+              disabled={!topicReadiness.ready}
+              title={topicReadiness.reason ?? '读取主题'}
             >
-              取消选择主题
-            </button>
-          )}
-        </div>
-        {/* The reason is a sentence, not a silent disabled control. */}
-        {topicReadiness.reason && <p className="muted hint">{topicReadiness.reason}</p>}
-        {topics.length > 0 ? (
-          <div className="row network-image-topics">
-            {topics.map((topic) => (
-              <button
-                key={topic.id}
-                type="button"
-                className={topic.id === selectedTopic ? 'active' : ''}
-                onClick={() => void openTopic(topic)}
+              {topics.length > 0 ? '刷新主题' : '读取主题'}
+            </Button>
+            {selectedTopic && (
+              <Button
+                size="small"
+                variant="text"
+                onClick={() => {
+                  setSelectedTopic(null);
+                  setTopicTitle('');
+                  setFound(null);
+                }}
                 disabled={busy}
-                title={topic.description ?? topic.slug}
               >
-                {topicLabel(topic)}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="muted">
-            主题由 Unsplash 自己维护。读取后选一个主题即可浏览它的照片;关键词框里有内容时,
-            搜索会按关键词走(与参考实现一致)。
-          </p>
-        )}
+                取消选择主题
+              </Button>
+            )}
+          </Stack>
+          {topicReadiness.reason && (
+            <Typography variant="caption" color="text.secondary">
+              {topicReadiness.reason}
+            </Typography>
+          )}
+          {topics.length > 0 ? (
+            <Stack direction="row" spacing={0.75} useFlexGap sx={{ flexWrap: "wrap" }}>
+              {topics.map((topic) => (
+                <Chip
+                  key={topic.id}
+                  label={topicLabel(topic)}
+                  color={topic.id === selectedTopic ? 'primary' : 'default'}
+                  variant={topic.id === selectedTopic ? 'filled' : 'outlined'}
+                  disabled={busy}
+                  title={topic.description ?? topic.slug}
+                  onClick={() => void openTopic(topic)}
+                />
+              ))}
+            </Stack>
+          ) : (
+            <Typography variant="body2" color="text.secondary">
+              主题由 Unsplash 维护。读取后选择主题即可浏览照片；关键词框有内容时优先按关键词搜索。
+            </Typography>
+          )}
+        </Stack>
       </Card>
 
       {found && (
         <Card title={resultsHeading(found, { topic: selectedTopic, topicTitle, query })}>
-          {found.results.length === 0 && (
-            <StateBlock tone="empty" title="没有找到图片" description={resultsEmptyText({ topic: selectedTopic, query })} />
-          )}
+          <Stack spacing={2}>
+            {found.results.length === 0 && (
+              <StateBlock
+                tone="empty"
+                title="没有找到图片"
+                description={resultsEmptyText({ topic: selectedTopic, query })}
+              />
+            )}
 
-          <div className="row">
-            <label className="grow">
-              <span>Alt 文本(留空则用来源自己的描述)</span>
-              <input
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ alignItems: { xs: 'stretch', sm: 'center' } }}>
+              <TextField
+                label="Alt 文本（留空则用来源描述）"
+                placeholder={found.results[0] ? suggestedAlt(found.results[0]) : ''}
                 value={alt}
                 onChange={(event) => setAlt(event.target.value)}
-                placeholder={found.results[0] ? suggestedAlt(found.results[0]) : ''}
               />
-            </label>
-            {/* Rendered only where the provider leaves the credit to the user: a switch that the crate
-                would ignore would be a lie. */}
-            {toggle?.shown ? (
-              <label className="network-image-toggle">
-                <span>{toggle.label}</span>
-                <input
-                  type="checkbox"
-                  checked={includeAttribution}
-                  onChange={(event) => setIncludeAttribution(event.target.checked)}
+              {toggle?.shown ? (
+                <FormControlLabel
+                  sx={{ flexShrink: 0 }}
+                  control={
+                    <Switch
+                      checked={includeAttribution}
+                      onChange={(event) => setIncludeAttribution(event.target.checked)}
+                    />
+                  }
+                  label={toggle.label}
                 />
-              </label>
-            ) : (
-              <p className="muted hint">{toggle?.label}</p>
+              ) : (
+                <Typography variant="caption" color="text.secondary" sx={{ flexShrink: 0 }}>
+                  {toggle?.label}
+                </Typography>
+              )}
+            </Stack>
+
+            <Box
+              sx={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                gap: 2,
+              }}
+            >
+              {found.results.map((result) => {
+                const usable = result.url.trim() !== '' && /^https?:\/\//i.test(result.url.trim());
+                return (
+                  <Paper
+                    key={`${result.source}:${result.source_id}`}
+                    variant="outlined"
+                    sx={(theme) => ({
+                      borderRadius: 3,
+                      overflow: 'hidden',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      bgcolor: theme.md3.surfaceContainerLow,
+                    })}
+                  >
+                    <Box
+                      sx={(theme) => ({
+                        height: 150,
+                        bgcolor: theme.md3.surfaceContainerLowest,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        overflow: 'hidden',
+                      })}
+                    >
+                      {result.thumbnail_url ? (
+                        <Box
+                          component="img"
+                          src={result.thumbnail_url}
+                          alt={suggestedAlt(result)}
+                          loading="lazy"
+                          decoding="async"
+                          sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                        />
+                      ) : (
+                        <Typography variant="caption" color="text.secondary">
+                          无缩略图
+                        </Typography>
+                      )}
+                    </Box>
+                    <Stack spacing={0.75} sx={{ p: 1.5, flex: 1 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        {resultMeta(result)}
+                      </Typography>
+                      {result.source_page && (
+                        <Link
+                          href={result.source_page}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          variant="caption"
+                          sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}
+                        >
+                          来源页 <ExternalLink size={11} />
+                        </Link>
+                      )}
+                      <Box sx={{ mt: 'auto', pt: 1 }}>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          fullWidth
+                          onClick={() => void choose(result)}
+                          disabled={busy || !usable}
+                        >
+                          {usable ? '插入这张' : '地址不可用'}
+                        </Button>
+                      </Box>
+                    </Stack>
+                  </Paper>
+                );
+              })}
+            </Box>
+
+            {moreLabel(found, page) && (
+              <Box sx={{ textAlign: 'center' }}>
+                <Button variant="outlined" onClick={() => void search(page + 1)} disabled={busy}>
+                  {moreLabel(found, page)}
+                </Button>
+              </Box>
             )}
-          </div>
-
-          <ul className="network-image-grid">
-            {found.results.map((result) => {
-              const usable = result.url.trim() !== '' && /^https?:\/\//i.test(result.url.trim());
-              return (
-                <li key={`${result.source}:${result.source_id}`}>
-                  <span className="network-image-thumb">
-                    {result.thumbnail_url ? (
-                      <img
-                        src={result.thumbnail_url}
-                        alt={suggestedAlt(result)}
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    ) : (
-                      <span className="muted">无缩略图</span>
-                    )}
-                  </span>
-                  <span className="network-image-meta">
-                    <span className="muted">{resultMeta(result)}</span>
-                    {result.source_page && (
-                      <a href={result.source_page} target="_blank" rel="noreferrer noopener">
-                        来源页 ↗
-                      </a>
-                    )}
-                    <code title={result.url}>{result.url.slice(0, 48)}…</code>
-                  </span>
-                  <button type="button" onClick={() => void choose(result)} disabled={busy || !usable}>
-                    {usable ? '插入这张' : '地址不可用'}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-
-          {moreLabel(found, page) && (
-            <button type="button" onClick={() => void search(page + 1)} disabled={busy}>
-              {moreLabel(found, page)}
-            </button>
-          )}
+          </Stack>
         </Card>
       )}
 
       {lastChoice && (
-        <Card className="network-image-last" title="最近插入">
-          {lastChoice.download_note && (
-            <p className="network-image-warning">{lastChoice.download_note}</p>
-          )}
-          <pre>{lastChoice.markdown}</pre>
-          {lastChoice.attribution && (
-            <p className="muted hint">署名:{lastChoice.attribution}</p>
-          )}
-          {!insertState.ready && <p className="muted hint">{insertState.reason}</p>}
+        <Card title="最近插入">
+          <Stack spacing={1.25}>
+            {lastChoice.download_note && <Alert severity="info">{lastChoice.download_note}</Alert>}
+            <Paper
+              variant="outlined"
+              component="pre"
+              sx={(theme) => ({
+                p: 1.5,
+                m: 0,
+                borderRadius: 2,
+                overflowX: 'auto',
+                fontSize: '0.8125rem',
+                bgcolor: theme.md3.surfaceContainerLowest,
+              })}
+            >
+              {lastChoice.markdown}
+            </Paper>
+            {lastChoice.attribution && (
+              <Typography variant="caption" color="text.secondary">
+                署名：{lastChoice.attribution}
+              </Typography>
+            )}
+            {!insertState.ready && (
+              <Typography variant="caption" color="text.secondary">
+                {insertState.reason}
+              </Typography>
+            )}
+          </Stack>
         </Card>
       )}
-    </div>
+    </Box>
   );
 }

@@ -39,6 +39,9 @@
 ## Done（已完成）
 
 ### 真实云端端到端验证与外观/桌面端/模板重构（2026-12-26）
+- [x] **前端 Material Design 3（MUI v9）全面重写**：
+  - 引入 `@mui/material`（v9.6.0）+ `@emotion/react` + `@emotion/styled`，新建 [md3Theme.ts](<src/theme/md3Theme.ts>) 与 [ThemeModeContext.tsx](<src/theme/ThemeModeContext.tsx>)，沿用暖珊瑚主色 `#CC785C` 与暖中性色调色阶，支持 **跟随系统 / 浅色 / 深色** 侧边栏一键切换。
+  - 全量重写全部 18 个前端页面与共享组件（`App`、`Dashboard`、`NavigationPanel`、`Editor`、`PreviewPanel`、`DocumentResourcePanel`、`LinkedKnowledgePanel`、`SiteSettingsPanel`、`AvatarCropDialog`、`WorksPanel`、`AttachmentPanel`、`AttachmentFilePicker`、`NetworkImagePanel`、`S3ConfigFields`、`PublishPanel`、`DeployPanel`、`BackupPanel`、`LogView` 及 `ui` / `ActionDialogs` / `Notifications`），彻底使用标准化 MUI MD3 控件（Drawer、Tabs、TextField、Select、Switch、Slider、Dialog、Popover、Accordion、ToggleButtonGroup、Chip、Alert、LinearProgress、Tooltip），移除全部 9 个旧手写 CSS 文件（累计约 104 KB）。
 - [x] **阶段 C · Rust 后端瘦身与模板升级基线更新**：
   - **清理死代码（约 5,300 行）**：移除 100% 未被调用的 `crates/veloct-ai`（4,651 行）与 `crates/veloct-storage/src/ai_settings.rs`（657 行），同步更新 `Cargo.toml`、`Cargo.lock`、`crates/veloct-app/Cargo.toml`、`crates/veloct-storage/src/lib.rs` 及 `tests/releaseVersion.test.mjs`（工作区内部 crate 由 17 个精简为 16 个，历史 SQLite 迁移脚本保持向后兼容不变）。
   - **补齐阶段 B 模板升级基线**：在 [project.rs](<crates/veloct-app/src/project.rs>) `TEMPLATE_BASELINE_HASHES` 登记阶段 B 前 7 个官方模板的精确 SHA-256 哈希，并将历史测试重构为基于冻结 fixture（`crates/veloct-app/template-baselines/`），确保老项目可自动备份升级到新版 Astro 模板且不覆盖用户自定义模板。

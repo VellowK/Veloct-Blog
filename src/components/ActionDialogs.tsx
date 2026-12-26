@@ -1,9 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useState } from 'react';
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+  IconButton,
+  TextField,
+} from '@mui/material';
 import { X } from 'lucide-react';
 
 /**
- * Unified accessible confirmation dialog replacing native `window.confirm`.
+ * Standardized MD3 confirmation dialog replacing native `window.confirm`.
  */
 export function ConfirmDialog({
   open,
@@ -24,55 +33,36 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!open || !dialog) return;
-    const prev = document.activeElement;
-    if (!dialog.open) dialog.showModal();
-    return () => {
-      if (dialog.open) dialog.close();
-      if (prev instanceof HTMLElement && prev.isConnected) prev.focus();
-    };
-  }, [open]);
-
-  if (!open) return null;
-
-  return createPortal(
-    <dialog
-      ref={ref}
-      className="veloct-dialog"
-      aria-labelledby="veloct-confirm-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onCancel();
-      }}
-    >
-      <header className="veloct-dialog__header">
-        <h2 id="veloct-confirm-title">{title}</h2>
-        <button type="button" className="icon-btn" aria-label="关闭" onClick={onCancel}>
-          <X size={16} />
-        </button>
-      </header>
-      <div className="veloct-dialog__body">
-        <p>{description}</p>
-      </div>
-      <footer className="veloct-dialog__footer">
-        <button type="button" onClick={onCancel}>
+  return (
+    <Dialog open={open} onClose={onCancel} maxWidth="xs" fullWidth aria-labelledby="veloct-confirm-title">
+      <DialogTitle
+        id="veloct-confirm-title"
+        sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}
+      >
+        <span>{title}</span>
+        <IconButton size="small" aria-label="关闭" onClick={onCancel}>
+          <X size={18} />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent>
+        <DialogContentText sx={{ color: 'text.secondary', whiteSpace: 'pre-wrap' }}>
+          {description}
+        </DialogContentText>
+      </DialogContent>
+      <DialogActions>
+        <Button variant="text" onClick={onCancel}>
           {cancelLabel}
-        </button>
-        <button type="button" className={danger ? 'danger' : 'primary'} onClick={onConfirm}>
+        </Button>
+        <Button variant="contained" color={danger ? 'error' : 'primary'} onClick={onConfirm} autoFocus>
           {confirmLabel}
-        </button>
-      </footer>
-    </dialog>,
-    document.body,
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 }
 
 /**
- * Unified accessible single-input dialog replacing native `window.prompt`.
+ * Standardized MD3 single-input dialog replacing native `window.prompt`.
  */
 export function InputDialog({
   open,
@@ -95,36 +85,14 @@ export function InputDialog({
   onSubmit: (value: string) => void;
   onCancel: () => void;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(initialValue);
 
   useEffect(() => {
-    if (!open) return;
-    setValue(initialValue);
-    const dialog = ref.current;
-    if (!dialog) return;
-    const prev = document.activeElement;
-    if (!dialog.open) dialog.showModal();
-    requestAnimationFrame(() => inputRef.current?.focus());
-    return () => {
-      if (dialog.open) dialog.close();
-      if (prev instanceof HTMLElement && prev.isConnected) prev.focus();
-    };
+    if (open) setValue(initialValue);
   }, [open, initialValue]);
 
-  if (!open) return null;
-
-  return createPortal(
-    <dialog
-      ref={ref}
-      className="veloct-dialog"
-      aria-labelledby="veloct-input-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onCancel();
-      }}
-    >
+  return (
+    <Dialog open={open} onClose={onCancel} maxWidth="xs" fullWidth aria-labelledby="veloct-input-title">
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -132,33 +100,34 @@ export function InputDialog({
           if (trimmed) onSubmit(trimmed);
         }}
       >
-        <header className="veloct-dialog__header">
-          <h2 id="veloct-input-title">{title}</h2>
-          <button type="button" className="icon-btn" aria-label="关闭" onClick={onCancel}>
-            <X size={16} />
-          </button>
-        </header>
-        <div className="veloct-dialog__body">
-          <label className="veloct-dialog__field">
-            <span>{label}</span>
-            <input
-              ref={inputRef}
-              value={value}
-              placeholder={placeholder}
-              onChange={(event) => setValue(event.target.value)}
-            />
-          </label>
-        </div>
-        <footer className="veloct-dialog__footer">
-          <button type="button" onClick={onCancel}>
+        <DialogTitle
+          id="veloct-input-title"
+          sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}
+        >
+          <span>{title}</span>
+          <IconButton size="small" aria-label="关闭" onClick={onCancel}>
+            <X size={18} />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent>
+          <TextField
+            autoFocus
+            margin="dense"
+            label={label}
+            placeholder={placeholder}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button variant="text" onClick={onCancel}>
             {cancelLabel}
-          </button>
-          <button type="submit" className="primary" disabled={!value.trim()}>
+          </Button>
+          <Button type="submit" variant="contained" disabled={!value.trim()}>
             {confirmLabel}
-          </button>
-        </footer>
+          </Button>
+        </DialogActions>
       </form>
-    </dialog>,
-    document.body,
+    </Dialog>
   );
 }

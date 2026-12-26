@@ -34,15 +34,12 @@ test('selected content uses one full-width editor and site preview stays separat
   assert.match(app, /onClick=\{\(\) => setView\(activeNavId\)\}/);
   // Latest owner request: WYSIWYG already renders the document; do not duplicate it on the right.
   const writing = app.slice(app.indexOf(") : view === 'editor' ? ("));
-  assert.equal([...writing.matchAll(/<section className="pane">/g)].length, 1);
+  assert.equal([...writing.matchAll(/className="pane"/g)].length, 1);
   assert.match(writing, /<Editor[\s\S]*?source=\{source\}/);
   assert.doesNotMatch(app, /MarkdownPreview|DocumentPreview|splitPercent|splitRef|draggingRef|split-handle|--editor-share/);
-  assert.match(writing, /setView\('preview'\)\}>打开站点预览/);
-  const styles = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-  assert.match(styles, /\.workspace \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(writing, /setView\('preview'\)\}>\s*打开站点预览/);
   assert.match(app, /const previewInUse = view === 'preview' \|\| showingSiteInfo/);
   assert.match(app, /view === 'preview' \? \([\s\S]*?<PreviewPanel/);
-  const crumb = app.match(/<p className="crumb">([\s\S]*?)<\/p>/)[1];
-  assert.doesNotMatch(crumb, /\\n/);
+  const crumb = app.match(/<Breadcrumbs[\s\S]*?<\/Breadcrumbs>/)[0];
   assert.match(crumb, /sectionLabel/);
 });

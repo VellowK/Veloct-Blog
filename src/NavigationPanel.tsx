@@ -1,89 +1,96 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Box,
+  Button,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Divider,
+  FormControlLabel,
+  IconButton,
+  List,
+  ListItem,
+  ListItemButton,
+  ListItemText,
+  Stack,
+  Switch,
+  TextField,
+  Tooltip,
+  Typography,
+} from '@mui/material';
+import { ArrowDown, ArrowUp, Plus, Search, Trash2, X } from 'lucide-react';
 import { Card, PageHeader, StateBlock } from './components/ui';
 import { api, describeError, type FileRevision, type NavigationItem, type RibbonEntry } from './lib/api';
 import { menuPageOptions } from './lib/menuPages';
 
 function PageLinkDialog({
+  open,
   pages,
   onSelect,
   onClose,
 }: {
+  open: boolean;
   pages: readonly RibbonEntry[];
   onSelect: (page: RibbonEntry) => void;
   onClose: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState('');
   const options = menuPageOptions(pages, query);
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const returnFocus = document.activeElement;
-    dialog?.showModal();
-    dialog?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
-    return () => {
-      dialog?.close();
-      if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus();
-    };
-  }, []);
 
-  return createPortal(
-    <dialog
-      ref={dialogRef}
-      className="navigation-page-dialog"
-      aria-labelledby="navigation-page-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          onClose();
-        }
-      }}
-    >
-      <header className="navigation-page-dialog__header">
-        <h2 id="navigation-page-title">选择页面链接</h2>
-        <button type="button" aria-label="关闭页面选择" onClick={onClose}>
-          <X size={16} />
-        </button>
-      </header>
-      <div className="navigation-page-dialog__body">
-        <label htmlFor="navigation-page-search">搜索页面</label>
-        <input
-          id="navigation-page-search"
-          type="search"
+  useEffect(() => {
+    if (open) setQuery('');
+  }, [open]);
+
+  return (
+    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="navigation-page-title">
+      <DialogTitle
+        id="navigation-page-title"
+        sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}
+      >
+        <span>选择页面链接</span>
+        <IconButton size="small" aria-label="关闭页面选择" onClick={onClose}>
+          <X size={18} />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent>
+        <TextField
+          autoFocus
+          margin="dense"
+          label="搜索页面"
           placeholder="输入页面名称或链接"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          slotProps={{
+            input: {
+              startAdornment: <Search size={16} style={{ marginRight: 8, opacity: 0.6 }} />,
+            },
+          }}
         />
-        <p className="navigation-hint">选择后填入链接地址，点击“新增菜单”才会添加。仅显示可生成的页面。</p>
-        <ul className="navigation-page-options" aria-label="可选页面">
-          {options.map((page) => (
-            <li key={page.id}>
-              <button type="button" onClick={() => onSelect(page)}>
-                <strong>{page.title}</strong>
-                <small>{page.route}</small>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {options.length === 0 && (
-          <p role="status" className="navigation-empty">
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1, mb: 1.5 }}>
+          选择后填入链接地址，点击“新增菜单”才会添加。仅显示可生成的页面。
+        </Typography>
+        {options.length > 0 ? (
+          <List disablePadding aria-label="可选页面" sx={{ maxHeight: 320, overflowY: 'auto' }}>
+            {options.map((page) => (
+              <ListItemButton key={page.id} onClick={() => onSelect(page)} sx={{ borderRadius: 2 }}>
+                <ListItemText primary={page.title} secondary={page.route} />
+              </ListItemButton>
+            ))}
+          </List>
+        ) : (
+          <Typography variant="body2" color="text.secondary" role="status" sx={{ py: 3, textAlign: 'center' }}>
             {query.trim() ? '没有匹配的页面。' : '暂无可选页面，请先在页面管理中创建页面。'}
-          </p>
+          </Typography>
         )}
-      </div>
-      <footer className="navigation-page-dialog__footer">
-        <button type="button" onClick={onClose}>
+      </DialogContent>
+      <DialogActions>
+        <Button variant="text" onClick={onClose}>
           取消
-        </button>
-      </footer>
-    </dialog>,
-    document.body,
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 }
 
@@ -187,15 +194,17 @@ export default function NavigationPanel({
   };
 
   return (
-    <section className={`navigation-panel${embedded ? ' is-embedded' : ' page'}`} aria-labelledby="navigation-title">
+    <Box component="section" aria-labelledby="navigation-title" sx={embedded ? undefined : { maxWidth: 960, mx: 'auto' }}>
       <PageHeader
         level={embedded ? 2 : 1}
         title={<span id="navigation-title">菜单管理</span>}
         description="真实保存到项目 data/nav.json，构建与预览均同步生效。预置菜单可隐藏，自定义菜单可自由增删和排序。"
         actions={
-          <span className="chip chip--neutral">
-            {items.filter((menu) => menu.visible).length} / {items.length} 项显示
-          </span>
+          <Chip
+            size="small"
+            variant="outlined"
+            label={`${items.filter((menu) => menu.visible).length} / ${items.length} 项显示`}
+          />
         }
       />
 
@@ -205,9 +214,9 @@ export default function NavigationPanel({
           title="菜单保存或读取失败"
           description={error}
           actions={
-            <button type="button" onClick={() => void load()}>
+            <Button size="small" variant="outlined" onClick={() => void load()}>
               重新读取
-            </button>
+            </Button>
           }
           onDismiss={() => setError(null)}
         />
@@ -218,144 +227,174 @@ export default function NavigationPanel({
         {loading ? (
           <StateBlock tone="loading" inline description="正在读取 data/nav.json…" />
         ) : (
-          <div className="navigation-list">
-            <div className="navigation-columns" aria-hidden="true">
-              <span>菜单 / 链接</span>
-              <span>显示</span>
-              <span>操作</span>
-            </div>
-            <ul aria-label="网站菜单">
-              {items.map((menu, index) => (
-                <li className={`navigation-row${menu.visible ? '' : ' is-hidden'}`} key={menu.id}>
-                  <div className="navigation-item">
-                    <div className="navigation-item-title">
-                      <strong>{menu.label}</strong>
-                      <span className="navigation-kind">{menu.builtin ? '预置' : '自定义'}</span>
-                    </div>
-                    <small title={menu.href}>{menu.href}</small>
-                  </div>
-                  <label className="navigation-visibility">
-                    <input
-                      type="checkbox"
-                      checked={menu.visible}
-                      disabled={saving}
-                      aria-label={`显示${menu.label}菜单`}
-                      onChange={(event) => {
-                        const next = items.map((item) =>
-                          item.id === menu.id ? { ...item, visible: event.target.checked } : item,
-                        );
-                        void persist(next, `已${event.target.checked ? '显示' : '隐藏'}菜单「${menu.label}」`);
-                      }}
-                    />
-                    <span>{menu.visible ? '显示' : '隐藏'}</span>
-                  </label>
-                  <div className="navigation-actions">
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      disabled={saving || index === 0}
-                      title="上移"
-                      aria-label={`上移${menu.label}`}
-                      onClick={() => move(index, -1)}
-                    >
-                      <ArrowUp size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      disabled={saving || index === items.length - 1}
-                      title="下移"
-                      aria-label={`下移${menu.label}`}
-                      onClick={() => move(index, 1)}
-                    >
-                      <ArrowDown size={14} />
-                    </button>
-                    {menu.builtin ? (
-                      <span className="navigation-protected" title="预置菜单不能删除">
-                        保留
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="navigation-delete"
+          <List disablePadding aria-label="网站菜单">
+            {items.map((menu, index) => (
+              <Box key={menu.id}>
+                {index > 0 && <Divider />}
+                <ListItem
+                  disableGutters
+                  sx={{
+                    py: 1.25,
+                    opacity: menu.visible ? 1 : 0.6,
+                    gap: 2,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <Box sx={{ flex: '1 1 200px', minWidth: 0 }}>
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      <Typography variant="subtitle2" noWrap>
+                        {menu.label}
+                      </Typography>
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        label={menu.builtin ? '预置' : '自定义'}
+                        sx={{ height: 22, fontSize: '0.7rem' }}
+                      />
+                    </Stack>
+                    <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>
+                      {menu.href}
+                    </Typography>
+                  </Box>
+
+                  <FormControlLabel
+                    sx={{ m: 0 }}
+                    control={
+                      <Switch
+                        checked={menu.visible}
                         disabled={saving}
-                        aria-label={`删除${menu.label}菜单`}
-                        onClick={() =>
-                          void persist(
-                            items.filter((item) => item.id !== menu.id),
-                            `已删除菜单「${menu.label}」`,
-                          )
-                        }
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                        slotProps={{ input: { 'aria-label': `显示${menu.label}菜单` } }}
+                        onChange={(event) => {
+                          const next = items.map((item) =>
+                            item.id === menu.id ? { ...item, visible: event.target.checked } : item,
+                          );
+                          void persist(next, `已${event.target.checked ? '显示' : '隐藏'}菜单「${menu.label}」`);
+                        }}
+                      />
+                    }
+                    label={
+                      <Typography variant="caption" color="text.secondary" sx={{ ml: 0.5, minWidth: 28 }}>
+                        {menu.visible ? '显示' : '隐藏'}
+                      </Typography>
+                    }
+                  />
+
+                  <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+                    <Tooltip title="上移">
+                      <span>
+                        <IconButton
+                          size="small"
+                          disabled={saving || index === 0}
+                          aria-label={`上移${menu.label}`}
+                          onClick={() => move(index, -1)}
+                        >
+                          <ArrowUp size={16} />
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                    <Tooltip title="下移">
+                      <span>
+                        <IconButton
+                          size="small"
+                          disabled={saving || index === items.length - 1}
+                          aria-label={`下移${menu.label}`}
+                          onClick={() => move(index, 1)}
+                        >
+                          <ArrowDown size={16} />
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                    {menu.builtin ? (
+                      <Typography variant="caption" color="text.secondary" sx={{ px: 1 }}>
+                        保留
+                      </Typography>
+                    ) : (
+                      <Tooltip title="删除">
+                        <IconButton
+                          size="small"
+                          color="error"
+                          disabled={saving}
+                          aria-label={`删除${menu.label}菜单`}
+                          onClick={() =>
+                            void persist(
+                              items.filter((item) => item.id !== menu.id),
+                              `已删除菜单「${menu.label}」`,
+                            )
+                          }
+                        >
+                          <Trash2 size={16} />
+                        </IconButton>
+                      </Tooltip>
                     )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
+                  </Stack>
+                </ListItem>
+              </Box>
+            ))}
+          </List>
         )}
       </Card>
 
       <Card title="新增菜单" description="选择已有页面，或填写站内路径与外部链接。">
-        <form
-          className="navigation-add"
+        <Box
+          component="form"
           onSubmit={(event) => {
             event.preventDefault();
             add();
           }}
         >
-          <div className="navigation-add-fields">
-            <div className="settings-field">
-              <label htmlFor="navigation-label">菜单名称</label>
-              <input
-                id="navigation-label"
-                value={label}
-                placeholder="例如：关于"
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ alignItems: { xs: 'stretch', md: 'flex-start' } }}>
+            <TextField
+              label="菜单名称"
+              placeholder="例如：关于"
+              value={label}
+              disabled={saving}
+              onChange={(event) => setLabel(event.target.value)}
+              sx={{ flex: '1 1 180px' }}
+            />
+            <Stack direction="row" spacing={1} sx={{ flex: '2 1 280px' }}>
+              <TextField
+                label="链接地址 / 页面"
+                placeholder="/about/ 或 https://…"
+                value={href}
                 disabled={saving}
-                onChange={(event) => setLabel(event.target.value)}
+                onChange={(event) => setHref(event.target.value)}
               />
-            </div>
-            <div className="settings-field">
-              <label htmlFor="navigation-url">链接地址 / 页面</label>
-              <div className="navigation-link-input">
-                <input
-                  id="navigation-url"
-                  value={href}
-                  placeholder="/about/ 或 https://…"
-                  disabled={saving}
-                  onChange={(event) => setHref(event.target.value)}
-                />
-                <button
-                  type="button"
-                  aria-haspopup="dialog"
-                  disabled={saving}
-                  onClick={() => setChoosingPage(true)}
-                >
-                  选择页面
-                </button>
-              </div>
-            </div>
-            <button type="submit" className="primary" disabled={saving || !label.trim()}>
-              <Plus size={15} /> 新增菜单
-            </button>
-          </div>
-          <p className="navigation-hint">支持站内路径（以 / 开头）或 http(s) 外部链接，留空使用 /。</p>
-        </form>
+              <Button
+                variant="outlined"
+                aria-haspopup="dialog"
+                disabled={saving}
+                onClick={() => setChoosingPage(true)}
+                sx={{ flexShrink: 0 }}
+              >
+                选择页面
+              </Button>
+            </Stack>
+            <Button
+              type="submit"
+              variant="contained"
+              startIcon={<Plus size={16} />}
+              disabled={saving || !label.trim()}
+              sx={{ flexShrink: 0 }}
+            >
+              新增菜单
+            </Button>
+          </Stack>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.25 }}>
+            支持站内路径（以 / 开头）或 http(s) 外部链接，留空使用 /。
+          </Typography>
+        </Box>
       </Card>
 
-      {choosingPage && (
-        <PageLinkDialog
-          pages={pages}
-          onClose={() => setChoosingPage(false)}
-          onSelect={(page) => {
-            setHref(page.route);
-            if (!label.trim()) setLabel(page.title);
-            setChoosingPage(false);
-          }}
-        />
-      )}
-    </section>
+      <PageLinkDialog
+        open={choosingPage}
+        pages={pages}
+        onSelect={(page) => {
+          setHref(page.route);
+          if (!label.trim()) setLabel(page.title);
+          setChoosingPage(false);
+        }}
+        onClose={() => setChoosingPage(false)}
+      />
+    </Box>
   );
 }
