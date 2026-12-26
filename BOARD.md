@@ -26,7 +26,7 @@
 - （已全部完成，见下方 Done）
 
 ### P1 · 真实联调与缺陷修复
-- [ ] 真实云账号端到端验证（须用户明确授权，绝不在聊天索取密钥）：Cloudflare Pages、GitHub Pages、EdgeOne、S3/R2、Lsky Pro、语雀/飞书。
+- [ ] 其余平台真实云账号端到端验证（须用户明确授权，绝不在聊天索取密钥）：GitHub Pages、EdgeOne、S3/R2、Lsky Pro、语雀/飞书（Cloudflare Pages 已通过）。
 
 ### P2 · 打包、发布与安全维护
 - [ ] 评估是否将 `npm` 一并打包进内置 Node 运行时（消除对系统 `npm` 或 `VELOCT_NPM` 的依赖）。
@@ -37,6 +37,9 @@
 ---
 
 ## Done（已完成）
+
+### 真实云端端到端验证（2026-12-26）
+- [x] **Cloudflare Pages 真实账号端到端验证通过**：新增默认忽略测试 [live_cloudflare.rs](<crates/veloct-deploy/tests/live_cloudflare.rs>)，驱动生产 `CloudflarePagesAdapter` 完整跑通三阶段实测（15.08s）：不存在项目拦截（`404 / 8000007` + `cloudflare-project-missing` 标记）→ 确认创建项目并首次直传（含 `index.html`、`assets/style.css`、`_headers` 与阶段轮询上线）→ 已有项目二次增量部署 → 测试后 `DELETE` 自动清理临时项目（`HTTP 200`）。
 
 ### P1 稳定性与体验修复（2026-12-25）
 - [x] **Windows 进程树终止稳定性**：`veloct-process::kill_process_tree` 识别 `taskkill` 退出码 `128`（含 `"no running instance"` / 本地化乱码场景）并加 `CREATE_NO_WINDOW`；修复 `src-tauri/tests/site_install.rs` 中先输出标记再 `start /b` 导致子进程尚未建树就被 `taskkill /T` 的竞态。
