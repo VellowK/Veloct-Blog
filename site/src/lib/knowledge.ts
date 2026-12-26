@@ -258,6 +258,7 @@ export function resolveReferences(index, references) {
         status: 'resolved',
         contentId: reference.content,
         paragraphId: reference.paragraph,
+        paragraphOrder: resolution.order,
         title: resolution.title,
         slug: resolution.slug,
         excerpt: resolution.excerpt,

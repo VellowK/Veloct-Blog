@@ -10,7 +10,6 @@
 
 import { getCollection, render } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
-import { directiveComponents } from '../../lib/components.ts';
 import { readSiteConfig } from '../../lib/site-config.mjs';
 import { citationText } from '../../lib/knowledge.ts';
 
@@ -103,20 +102,23 @@ const jsonLd = {
     const body = document.querySelector('[data-veloct-knowledge-body]');
     if (!body) return;
 
-    document.addEventListener('veloct:open-knowledge', (event) => {
-      const detail = (event as CustomEvent).detail ?? {};
-      const order = String(detail.paragraphId ?? '');
+    function highlightBlock(order: string) {
       if (!order) return;
-
-      const target = body.querySelector<HTMLElement>(`[data-veloct-block="${order}"]`);
-      // No target means the reference is broken. Highlight nothing rather than picking a neighbour.
+      const target = body!.querySelector<HTMLElement>(`[data-veloct-block="${order}"]`);
       if (!target) {
         console.warn(`[veloct] reference block ${order} not found in this knowledge page`);
         return;
       }
-
       target.classList.add('ring-2', 'ring-accent-500', 'rounded');
       target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+
+    const initialBlock = new URLSearchParams(window.location.search).get('block');
+    if (initialBlock) highlightBlock(initialBlock);
+
+    document.addEventListener('veloct:open-knowledge', (event) => {
+      const detail = (event as CustomEvent).detail ?? {};
+      highlightBlock(String(detail.paragraphId ?? ''));
     }, { signal });
   }
 

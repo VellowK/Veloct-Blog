@@ -38,7 +38,13 @@
 
 ## Done（已完成）
 
-### 真实云端端到端验证与外观/桌面端重构（2026-12-26）
+### 真实云端端到端验证与外观/桌面端/模板重构（2026-12-26）
+- [x] **阶段 B · Astro 网站模板（`site/`）核心修复与阅读体验升级**：
+  - **补齐移动端导航 & 消除侧边栏跳动**：[BaseLayout.astro](<site/src/layouts/BaseLayout.astro>) 新增响应式移动端顶栏与下拉菜单；[LeftSidebar.astro](<site/src/components/LeftSidebar.astro>) + [global.css](<site/src/styles/global.css>) 补齐 SSR 宽度与 `html[data-sidebar-collapsed="1"]` 预渲染规则，消除首屏闪烁。
+  - **生产环境剔除编辑器桥接脚本**：`?veloct_editor=1` 仅在开发环境注入，修复监听泄漏并校验安全协议（拒绝 `javascript:`）。
+  - **修复知识库引用跳转高亮 & 死 import**：[knowledge.ts](<site/src/lib/knowledge.ts>) 补齐 `paragraphOrder`、[knowledge-cards.js](<site/src/scripts/knowledge-cards.js>) 点击跳转至 `/docs/<slug>/?block=N`、[docs/[...path].astro](<site/src/pages/docs/[...path].astro>) 移除不存在的 `components.ts` 导入并支持 `?block=N` 加载定位高亮。
+  - **修复自定义指令渲染与样式**：[veloct-directives.mjs](<site/src/remark/veloct-directives.mjs>) 修正 `card -> div`、为 `download`/`linkcard` 生成安全 `href`、为 `note` 注入 `<summary>`，并在 [global.css](<site/src/styles/global.css>) 补齐完整样式、语义令牌（`--border` / `--color-ink-200` 等）与评论区暗色边框。
+  - **修复静态构建缺陷与阅读体验**：[astro.config.mjs](<site/astro.config.mjs>) 通过 `vite.define` 透传冻结 `VELOCT_BUILD_TIME`；[LazyImage.astro](<site/src/components/LazyImage.astro>) 改用浏览器原生懒加载；[works/index.astro](<site/src/pages/works/index.astro>) 修复静态 `?view=list` 切换与预览关闭后恢复海报图；[rss.xml.js](<site/src/pages/rss.xml.js>) 对齐 `trailingSlash: true`；[article/[...slug].astro](<site/src/pages/article/[...slug].astro>) 新增封面图渲染、上下篇导航与代码块一键复制；[article/index.astro](<site/src/pages/article/index.astro>) 补齐超出每页数量的更早文章折叠入口。
 - [x] **全项目品牌名称统一为 `Veloct Blog`**：统一桌面窗口标题、`productName`、`AppInfo`、侧边栏品牌名、用户可见提示、Astro 模板默认值、模板生成脚本及 `README.md` / `BOARD.md` / 部署指南。
 - [x] **阶段 A · 桌面端 UI 与配置体验重构**：
   - **菜单管理真持久化**：在 `src-tauri/src/commands.rs` 与 `lib.rs` 接通 `navigation_settings` / `save_navigation_settings`（直接读写 `data/nav.json`），替换原 `localStorage` 假持久化，并支持菜单上移/下移排序。

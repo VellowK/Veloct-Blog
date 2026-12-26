@@ -13,7 +13,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
 import Comments from '../../components/Comments.astro';
 import ReferenceList from '../../components/ReferenceList.astro';
 import { readSiteConfig } from '../../lib/site-config.mjs';
-import { formatDate, readingStats, isProduction } from '../../lib/format.ts';
+import { formatDate, readingStats, isProduction, byNewest } from '../../lib/format.ts';
 import { articleRoute, WipRoute } from '../../lib/content.ts';
 import { collectReferences, loadKnowledgeIndex, resolveReferences } from '../../lib/knowledge.ts';
 
@@ -21,17 +21,21 @@ export async function getStaticPaths() {
   const articles = await getCollection('articles');
   const options = { isProduction: import.meta.env.PROD };
 
-  return articles
-    // A published WIP is emitted at /wip/<id>/ and NOT also here (handoff.md section 7.1), so it is
-    // filtered out rather than duplicated.
+  const published = articles
     .filter((entry) => articleRoute(entry, options).kind === WipRoute.Article)
-    .map((entry) => ({
-      params: { slug: entry.data.slug },
-      props: { entry },
-    }));
+    .sort(byNewest);
+
+  return published.map((entry, index) => ({
+    params: { slug: entry.data.slug },
+    props: {
+      entry,
+      newer: index > 0 ? published[index - 1] : null,
+      older: index + 1 < published.length ? published[index + 1] : null,
+    },
+  }));
 }
 
-const { entry } = Astro.props;
+const { entry, newer, older } = Astro.props;
 const site = readSiteConfig();
 const isProd = isProduction;
 
@@ -122,6 +126,18 @@ const jsonLd = {
           ))}
         </p>
       )}
+
+      {entry.data.cover && (
+        <figure class="mt-6 overflow-hidden rounded-xl border border-ink-800">
+          <img
+            src={entry.data.cover}
+            alt={entry.data.title}
+            loading="eager"
+            decoding="async"
+            class="max-h-96 w-full object-cover"
+          />
+        </figure>
+      )}
     </header>
 
     <div class="prose-veloct mt-8" data-veloct-article-body>
@@ -142,15 +158,54 @@ const jsonLd = {
          knowledge entries it cites. -->
     <ReferenceList citations={citations} />
 
-    <!-- handoff.md section 16: the comment section. It renders giscus when the site is published AND the
-         GitHub repository is configured, and an explicit unavailable state otherwise. There is deliberately
-         no local comment form: a textarea that silently dropped a comment would be worse than none. -->
+    {(newer || older) && (
+      <nav class="mt-10 grid gap-3 border-t border-ink-800 pt-6 sm:grid-cols-2" aria-label="相邻文章">
+        <div>
+          {newer && (
+            <a href={`/article/${newer.data.slug}/`} class="card block p-3 no-underline">
+              <span class="block text-xs muted">上一篇（较新）</span>
+              <span class="mt-1 block truncate font-serif text-sm text-ink-100">{newer.data.title}</span>
+            </a>
+          )}
+        </div>
+        <div class="sm:text-right">
+          {older && (
+            <a href={`/article/${older.data.slug}/`} class="card block p-3 no-underline">
+              <span class="block text-xs muted">下一篇（较早）</span>
+              <span class="mt-1 block truncate font-serif text-sm text-ink-100">{older.data.title}</span>
+            </a>
+          )}
+        </div>
+      </nav>
+    )}
+
     <Comments settings={site.comments} published={isProd} />
   </article>
 
   <script>
-    // Resolves the directive elements into cards from the build-time payload above. See
-    // src/scripts/knowledge-cards.js for why this runs on the client (ADR-0011).
     import '../../scripts/knowledge-cards.js';
+    function attachCodeCopyButtons() {
+      document.querySelectorAll<HTMLElement>('.prose-veloct pre').forEach((pre) => {
+        if (pre.querySelector('.code-copy-btn')) return;
+        pre.style.position = 'relative';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'code-copy-btn';
+        btn.textContent = '复制';
+        btn.addEventListener('click', async () => {
+          const text = pre.querySelector('code')?.textContent ?? pre.textContent ?? '';
+          try {
+            await navigator.clipboard.writeText(text);
+            btn.textContent = '已复制';
+            setTimeout(() => { btn.textContent = '复制'; }, 1600);
+          } catch {
+            btn.textContent = '失败';
+            setTimeout(() => { btn.textContent = '复制'; }, 1600);
+          }
+        });
+        pre.appendChild(btn);
+      });
+    }
+    document.addEventListener('astro:page-load', attachCodeCopyButtons);
   </script>
 </BaseLayout>

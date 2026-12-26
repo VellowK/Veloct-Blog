@@ -8,15 +8,15 @@
 import { getCollection } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import { readSiteConfig } from '../../lib/site-config.mjs';
-import { byNewest, formatDate, readingStats, wordCloud, isProduction, yearOf } from '../../lib/format.ts';
+import { byNewest, formatDate, readingStats, wordCloud, yearOf } from '../../lib/format.ts';
 import { articleRoute, waterfallWips, WipRoute } from '../../lib/content.ts';
-
 
 const site = readSiteConfig();
 const allArticles = (await getCollection('articles'))
   .filter((entry) => articleRoute(entry, { isProduction: import.meta.env.PROD }).kind === WipRoute.Article)
   .sort(byNewest);
 const articles = allArticles.slice(0, site.articleDisplayCount);
+const olderArticles = allArticles.slice(site.articleDisplayCount);
 const all = await getCollection('articles');
 const knowledge = await getCollection('knowledge');
 const wips = waterfallWips(all, { isProduction: import.meta.env.PROD });
@@ -101,6 +101,38 @@ const years = [...byYear.keys()].sort((a, b) => b.localeCompare(a));
       </ul>
     </section>
   ))}
+
+  {olderArticles.length > 0 && (
+    <details class="card mt-8 p-4">
+      <summary class="cursor-pointer font-serif text-base text-accent-400">
+        查看更早的 {olderArticles.length} 篇文章
+      </summary>
+      <ul class="mt-4 space-y-3">
+        {olderArticles.map((entry) => {
+          const stats = readingStats(entry.body);
+          return (
+            <li class="border-t border-ink-800 pt-3">
+              <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <a href={`/article/${entry.data.slug}/`} class="no-underline">
+                  <h3 class="font-serif text-base text-ink-100">{entry.data.title}</h3>
+                </a>
+                <time class="text-xs muted" datetime={entry.data.published_at ?? entry.data.created_at}>
+                  {formatDate(entry.data.published_at ?? entry.data.created_at)}
+                </time>
+              </div>
+              {entry.data.summary && (
+                <p class="mt-1 text-sm text-ink-300">{entry.data.summary}</p>
+              )}
+              <p class="mt-1 flex flex-wrap gap-x-3 text-xs muted">
+                <span>{stats.words} 字</span>
+                <span>约 {stats.minutes} 分钟</span>
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  )}
 
   {articles.length === 0 && (
     <p class="card mt-8 p-6 muted">还没有已发布的文章。</p>

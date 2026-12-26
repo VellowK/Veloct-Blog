@@ -85,19 +85,29 @@ function resolveAll() {
 
 document.addEventListener('astro:page-load', resolveAll);
 
-// A click on a card asks the right sidebar to open the knowledge view. The sidebar listens for this
-// event, so the card does not need to know the sidebar exists.
+// A click on a card opens the cited knowledge page at the exact block ordinal (or highlights in place
+// if already viewing that knowledge page).
 document.addEventListener('click', (event) => {
   const trigger = event.target?.closest?.('[data-veloct-knowledgeref-open]');
   if (!trigger) return;
+
+  const slug = trigger.dataset.knowledgeSlug ?? '';
+  const paragraphId = trigger.dataset.paragraphId ?? '';
+  const targetPath = slug ? `/docs/${slug}/` : '';
+
+  if (targetPath && window.location.pathname.replace(/\/+$/, '') !== targetPath.replace(/\/+$/, '')) {
+    const query = paragraphId ? `?block=${encodeURIComponent(paragraphId)}` : '';
+    window.location.href = `${targetPath}${query}`;
+    return;
+  }
 
   document.dispatchEvent(
     new CustomEvent('veloct:open-knowledge', {
       detail: {
         contentId: trigger.dataset.contentId ?? '',
-        paragraphId: trigger.dataset.paragraphId ?? '',
+        paragraphId,
         title: trigger.dataset.knowledgeTitle ?? '',
-        slug: trigger.dataset.knowledgeSlug ?? '',
+        slug,
       },
     }),
   );

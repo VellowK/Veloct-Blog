@@ -113,6 +113,9 @@ export default defineConfig({
     },
   },
   vite: {
+    define: {
+      'import.meta.env.VELOCT_BUILD_TIME': JSON.stringify(releaseBuildTime),
+    },
     plugins: [tailwindcss(), linkedKnowledgeReload()],
   },
   integrations: [

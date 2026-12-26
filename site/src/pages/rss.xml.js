@@ -34,7 +34,7 @@ export async function GET(context) {
     description: site.description,
     site: context.site ?? site.url,
     items,
-    trailingSlash: false,
+    trailingSlash: true,
     customData: `<language>${site.language ?? 'zh-CN'}</language>`,
   });
 }

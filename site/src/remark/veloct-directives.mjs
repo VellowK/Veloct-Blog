@@ -41,8 +41,16 @@ export const DIRECTIVES = {
   section: { element: 'section', marker: 'section', required: [] },
   panel: { element: 'div', marker: 'panel', required: [] },
   /** Accepted for compatibility with earlier page-creator output. */
-  card: { element: 'panel', marker: 'panel', required: [] },
+  card: { element: 'div', marker: 'panel', required: [] },
 };
+
+function safeDirectiveUrl(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) return trimmed;
+  return null;
+}
 
 /** Turn `{ key: 'value' }` into `data-veloct-<key>` attributes. */
 function directiveAttributes(node, marker) {
@@ -52,6 +60,17 @@ function directiveAttributes(node, marker) {
       properties[`data-veloct-${key}`] = true;
     } else {
       properties[`data-veloct-${key}`] = String(value);
+    }
+  }
+  if (marker === 'download' || marker === 'linkcard') {
+    const href = safeDirectiveUrl(node.attributes?.url);
+    if (href) {
+      properties.href = href;
+      if (href.startsWith('http://') || href.startsWith('https://')) {
+        properties.target = '_blank';
+        properties.rel = 'noopener noreferrer';
+      }
+      if (marker === 'download') properties.download = '';
     }
   }
   return properties;
@@ -87,6 +106,19 @@ export function veloctDirectives() {
       // A knowledge reference carries no body; a component renders it.
       if (definition.marker === 'knowledgeref') {
         node.children = [];
+      } else if (definition.marker === 'note') {
+        const title =
+          typeof node.attributes?.title === 'string' && node.attributes.title.trim()
+            ? node.attributes.title.trim()
+            : '提示';
+        node.children = [
+          {
+            type: 'paragraph',
+            data: { hName: 'summary' },
+            children: [{ type: 'text', value: title }],
+          },
+          ...(node.children ?? []),
+        ];
       }
     });
   };
