@@ -1,10 +1,10 @@
-# 把 Veloct 网站部署到 Cloudflare Pages
+# 把 Veloct Blog 网站部署到 Cloudflare Pages
 
 面向第一次配置的人：从零开始，一步一步点，不需要懂 Cloudflare 的其他功能。
 
 先记住分工：
 
-- **Veloct 生成文件**。点「发布」后，网站产物在你项目目录下的 `site\dist\site`（主站）和 `site\dist\works`（作品站）。
+- **Veloct Blog 生成文件**。点「发布」后，网站产物在你项目目录下的 `site\dist\site`（主站）和 `site\dist\works`（作品站）。
 - **Cloudflare 托管文件**。你把文件夹传上去，它给你一个免费 HTTPS 网址。
 
 下面走的是「网页拖拽上传」路线，全程不需要命令行。文末附命令行方式和常见故障。
@@ -16,9 +16,9 @@
 1. 打开 <https://dash.cloudflare.com/sign-up> 注册（免费，只需邮箱并完成验证）。
 2. 登录后进入控制台。**这一步不需要买域名**，先用 Cloudflare 送的 `*.pages.dev` 网址即可。
 
-## 第 1 步：在 Veloct 里发布一次
+## 第 1 步：在 Veloct Blog 里发布一次
 
-1. 打开 Veloct，左侧点「发布」。
+1. 打开 Veloct Blog，左侧点「发布」。
 2. 点「发布」按钮，等提示成功。
 3. 去文件资源管理器，打开你的项目目录，确认存在：
 

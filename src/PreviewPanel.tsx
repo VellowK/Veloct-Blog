@@ -33,8 +33,11 @@ export default function PreviewPanel({ enabled, preview, busy, error, revision, 
     iframeRef.current.contentWindow?.postMessage({ type: 'veloct-site-editor-init' }, new URL(siteUrl).origin);
   };
   const sendDraft = () => {
-    if (!iframeRef.current?.contentWindow || !draftSettings) return;
-    iframeRef.current.contentWindow.postMessage({ type: 'veloct-site-draft', settings: draftSettings }, '*');
+    if (!iframeRef.current?.contentWindow || !draftSettings || !siteUrl) return;
+    iframeRef.current.contentWindow.postMessage(
+      { type: 'veloct-site-draft', settings: draftSettings },
+      new URL(siteUrl).origin,
+    );
   };
 
   useEffect(() => { sendDraft(); }, [draftSettings]);

@@ -1,6 +1,6 @@
-# Veloct 项目看板（BOARD.md）
+# Veloct Blog 项目看板（BOARD.md）
 
-> 本文件是 Veloct 项目唯一的进度看板与工作入口，按 **Goal / Todo / Done** 维护。
+> 本文件是 Veloct Blog 项目唯一的进度看板与工作入口，按 **Goal / Todo / Done** 维护。
 > 历史详尽契约、逐轮开发日志与设计分析已精简收敛至本文件；如需追溯原始全文，可在 Git 历史（如标签 `v1.0.1` 或提交 `bf9ac2c`）中查看。
 > 最后更新：2026-12-25
 
@@ -38,7 +38,14 @@
 
 ## Done（已完成）
 
-### 真实云端端到端验证与外观更新（2026-12-26）
+### 真实云端端到端验证与外观/桌面端重构（2026-12-26）
+- [x] **全项目品牌名称统一为 `Veloct Blog`**：统一桌面窗口标题、`productName`、`AppInfo`、侧边栏品牌名、用户可见提示、Astro 模板默认值、模板生成脚本及 `README.md` / `BOARD.md` / 部署指南。
+- [x] **阶段 A · 桌面端 UI 与配置体验重构**：
+  - **菜单管理真持久化**：在 `src-tauri/src/commands.rs` 与 `lib.rs` 接通 `navigation_settings` / `save_navigation_settings`（直接读写 `data/nav.json`），替换原 `localStorage` 假持久化，并支持菜单上移/下移排序。
+  - **统一弹窗与错误不消失**：新增 [ActionDialogs.tsx](<src/components/ActionDialogs.tsx>)（`ConfirmDialog` / `InputDialog`），全面替换 `App.tsx`、`Editor.tsx`、`AttachmentPanel.tsx` 中的原生 `window.prompt` / `window.confirm`；修复 `StateBlock` 劫持错误/警告进 5 秒 Toast 的问题，确保错误与警告常驻内联可见。
+  - **编辑器升级**：[Editor.tsx](<src/Editor.tsx>) 工具栏全面换用 `lucide-react` 矢量图标（替换 Emoji）；顶部直接可编辑文档标题 + 新增可折叠「属性与摘要」抽屉（直接编辑标题、分类、标签、摘要，底层通过 [frontmatter.ts](<src/lib/frontmatter.ts>) 字节级范围拼接保留 `id` 与未知键）。
+  - **配置页精简与 S3 预设**：[S3ConfigFields.tsx](<src/S3ConfigFields.tsx>) 新增一键服务商预设（Cloudflare R2 / AWS S3 / 阿里云 OSS / 腾讯云 COS / MinIO）并将高级命名/冲突/后缀/缩略图收进可折叠面板；消除 `SiteSettingsPanel` 切 Tab 卸载丢修改与 `SEO 设置` 重复 `站点描述`；清理全前端 15+ 处可见 `handoff.md / §xx` 内部规格文案；侧边栏换用差异化 Lucide 图标；修复 `PreviewPanel` 通配符 `postMessage`；移除 3 个死文件（`MarkdownPreview.tsx`、`DocumentPreview.tsx`、`previewReadiness.ts`）。
+  - **验证**：`build:ui`、`test:ui`（21 文件 / 273 项）、`cargo check -p veloct-desktop` 全部通过。
 - [x] **EdgeOne Pages（国内版）真实账号端到端验证通过**：新增默认忽略测试 [live_edgeone.rs](<crates/veloct-deploy/tests/live_edgeone.rs>)，驱动生产 `EdgeOnePagesAdapter` 对国内版项目 `makers-bzlz4c3clfnj` 一次跑通全链路（22.38s，部署 ID `dpxrmrcdlccg`）：校验 `Provider=Upload` 项目 → 获取临时 COS 凭据 → ZIP 打包并 HMAC-SHA1 签名直传 COS → 创建 Production 部署 → 轮询确认 `Success`。
 - [x] **GitHub Pages 真实账号端到端验证通过**：新增默认忽略测试 [live_github_pages.rs](<crates/veloct-deploy/tests/live_github_pages.rs>)，驱动生产 `GitHubPagesAdapter` 对 `VellowK/VellowK.github.io` 跑通两阶段真实部署与 `built` 精确提交校验（79.26s，线上地址 `https://vellowk.github.io/`）。实测顺带发现并修复一个真实边界缺陷：新建 `<用户名>.github.io` 仓库勾选 README 后 GitHub 会自动把 Pages 设为 `main /`，已在 [github_pages.rs](<crates/veloct-deploy/src/github_pages.rs>) 修复为当默认分支仅含初始 `README / LICENSE / .gitignore` 时自动通过 `PUT /pages` 切到 `gh-pages`，同时保留对已有真实站点和自定义域名的保护（`veloct-deploy` 单测 128 通过）。
 - [x] **替换应用图标**：从新设计图提取无白边透明底圆角矩形 `V.` 主图（1024×1024 RGBA），通过 `tauri icon` 全量重生 `src-tauri/icons-logo/` 及 `src-tauri/icons/` 下的 PNG / ICO / ICNS / 移动端资源，同步覆盖桌面窗口图标、任务栏图标、安装包图标与前端侧边栏品牌 Logo。

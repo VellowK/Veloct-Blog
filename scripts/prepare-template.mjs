@@ -33,7 +33,7 @@ export function stageTemplate(repoRoot = resolve(here, '..'), output = join(repo
   }
   mkdirSync(join(output, 'data'), { recursive: true });
   // Neutral defaults, not the developer's data/ or SQLite settings/credentials.
-  writeFileSync(join(output, 'data', 'site.json'), JSON.stringify({ name: 'My Site', author: { name: 'Veloct' }, comments: { enabled: false }, seo: { allowIndexing: true, engines: [] } }, null, 2) + '\n');
+  writeFileSync(join(output, 'data', 'site.json'), JSON.stringify({ name: 'My Site', author: { name: 'Veloct Blog' }, comments: { enabled: false }, seo: { allowIndexing: true, engines: [] } }, null, 2) + '\n');
   writeFileSync(join(output, 'data', 'links.json'), '[]\n');
   return output;
 }

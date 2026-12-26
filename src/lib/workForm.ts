@@ -240,7 +240,7 @@ export function validateScreenshotChoice(options: {
   const lastDot = name.lastIndexOf('.');
   const extension = lastDot === -1 ? '' : name.slice(lastDot + 1).toLowerCase();
   if (extension === '') {
-    return '这个文件没有扩展名,Veloct 无法判断格式;请使用 webp / png / jpg。';
+    return '这个文件没有扩展名，Veloct Blog 无法判断格式；请使用 webp / png / jpg。';
   }
   if (!(SUPPORTED_IMAGE_FORMATS as readonly string[]).includes(extension)) {
     return `.${extension} 不是支持的图片格式;请使用 ${SUPPORTED_IMAGE_FORMATS.join(' / ')}。`;

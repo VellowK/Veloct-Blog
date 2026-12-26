@@ -98,7 +98,7 @@ export function describeSiteInstall(view: SiteInstallView): SiteInstallDisplay {
       tone: 'warning',
       title: '没有找到 npm',
       detail:
-        '一键安装需要在 site/ 里运行 npm install。Veloct 自带的是 Node 运行时,并没有自带 npm,所以这一步要用系统的 npm:装一个 Node.js(它自带 npm),或者把 npm 的路径写进环境变量 VELOCT_NPM。',
+        '一键安装需要在 site/ 里运行 npm install。Veloct Blog 自带的是 Node 运行时,并没有自带 npm,所以这一步要用系统的 npm:装一个 Node.js(它自带 npm),或者把 npm 的路径写进环境变量 VELOCT_NPM。',
       showOutput: false,
       actionLabel: '一键安装站点依赖',
       canStart: false,

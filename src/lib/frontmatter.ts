@@ -87,19 +87,42 @@ export function replaceBody(source: string, body: string): string {
   return joinSource(frontmatter, body);
 }
 
-/** Read YAML scalars without guessing quoting, comments or block chomping. */
-export function frontmatterSummary(frontmatter: string): string {
+/** Read a top-level YAML string scalar without guessing quoting or comments. */
+export function frontmatterScalar(frontmatter: string, key: string): string {
   const opening = frontmatter.match(OPENING);
   if (!opening) return '';
   const yaml = frontmatter.slice(opening[0].length).replace(/^---[ \t]*\r?\n?$/m, '');
   const document = parseDocument(yaml);
   if (document.errors.length) return '';
-  const value = document.get('summary');
+  const value = document.get(key);
   return typeof value === 'string' ? value : '';
 }
 
-/** Splice only summary's scalar range; never reserialize IDs or unknown metadata. */
-export function replaceSummary(source: string, summary: string): string {
+/** Read YAML scalars without guessing quoting, comments or block chomping. */
+export function frontmatterSummary(frontmatter: string): string {
+  return frontmatterScalar(frontmatter, 'summary');
+}
+
+/** Read a top-level YAML string list (such as `tags`). */
+export function frontmatterTags(frontmatter: string): string[] {
+  const opening = frontmatter.match(OPENING);
+  if (!opening) return [];
+  const yaml = frontmatter.slice(opening[0].length).replace(/^---[ \t]*\r?\n?$/m, '');
+  const document = parseDocument(yaml);
+  if (document.errors.length) return [];
+  const value = document.get('tags');
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item).trim()).filter(Boolean);
+  }
+  const json = document.toJSON() as Record<string, unknown> | null;
+  if (json && Array.isArray(json.tags)) {
+    return json.tags.map((item) => String(item).trim()).filter(Boolean);
+  }
+  return [];
+}
+
+/** Splice a single scalar field's range; never reserialize IDs or unknown metadata. */
+export function replaceScalarField(source: string, key: string, value: string): string {
   const { frontmatter, body, hasFrontmatter } = splitSource(source);
   if (!hasFrontmatter) return source;
   const opening = frontmatter.match(OPENING)!;
@@ -109,12 +132,12 @@ export function replaceSummary(source: string, summary: string): string {
   const yaml = tail.slice(0, closing.index);
   const document = parseDocument(yaml);
   if (document.errors.length) return source;
-  const encoded = JSON.stringify(summary);
+  const encoded = JSON.stringify(value);
   const lineEnding = opening[0].endsWith('\r\n') ? '\r\n' : '\n';
-  const node = document.get('summary', true);
+  const node = document.get(key, true);
   let nextYaml: string;
   if (node === undefined) {
-    nextYaml = `${yaml}summary: ${encoded}${lineEnding}`;
+    nextYaml = `${yaml}${key}: ${encoded}${lineEnding}`;
   } else {
     if (!isScalar(node) || !node.range) return source;
     const [start, end] = node.range;
@@ -123,6 +146,40 @@ export function replaceSummary(source: string, summary: string): string {
     nextYaml = `${yaml.slice(0, start)}${encoded}${separator}${yaml.slice(end)}`;
   }
   return joinSource(`${opening[0]}${nextYaml}${tail.slice(closing.index)}`, body);
+}
+
+/** Splice only `tags` list in flow syntax (`["a", "b"]`); never reserialize IDs or unknown keys. */
+export function replaceTagsField(source: string, tags: string[]): string {
+  const { frontmatter, body, hasFrontmatter } = splitSource(source);
+  if (!hasFrontmatter) return source;
+  const opening = frontmatter.match(OPENING)!;
+  const tail = frontmatter.slice(opening[0].length);
+  const closing = /^---[ \t]*\r?\n?$/m.exec(tail);
+  if (!closing) return source;
+  const yaml = tail.slice(0, closing.index);
+  const document = parseDocument(yaml);
+  if (document.errors.length) return source;
+  const cleaned = tags.map((t) => t.trim()).filter(Boolean);
+  const encoded = `[${cleaned.map((t) => JSON.stringify(t)).join(', ')}]`;
+  const lineEnding = opening[0].endsWith('\r\n') ? '\r\n' : '\n';
+  const node = document.get('tags', true) as { range?: [number, number, number] } | undefined;
+  let nextYaml: string;
+  if (node === undefined) {
+    nextYaml = `${yaml}tags: ${encoded}${lineEnding}`;
+  } else if (node.range) {
+    const [start, end] = node.range;
+    const oldValue = yaml.slice(start, end);
+    const separator = oldValue.endsWith('\n') ? lineEnding : '';
+    nextYaml = `${yaml.slice(0, start)}${encoded}${separator}${yaml.slice(end)}`;
+  } else {
+    return source;
+  }
+  return joinSource(`${opening[0]}${nextYaml}${tail.slice(closing.index)}`, body);
+}
+
+/** Splice only summary's scalar range; never reserialize IDs or unknown metadata. */
+export function replaceSummary(source: string, summary: string): string {
+  return replaceScalarField(source, 'summary', summary);
 }
 
 /**

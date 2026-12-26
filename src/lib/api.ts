@@ -127,6 +127,20 @@ export interface SiteSettingsView {
   revision: FileRevision | null;
 }
 
+export interface NavigationItem {
+  id: string;
+  label: string;
+  href: string;
+  icon: string;
+  visible: boolean;
+  builtin: boolean;
+}
+
+export interface NavigationView {
+  items: NavigationItem[];
+  revision: FileRevision | null;
+}
+
 export interface SaveSiteSettingsView {
   settings: SiteSettings;
   revision: FileRevision;
@@ -1083,6 +1097,11 @@ export const api = {
 
   previewDocumentReady: (kind: ContentKind, id: string, siteUrl: string) =>
     invoke<boolean>('preview_document_ready', { kind, id, siteUrl }),
+
+  navigationSettings: () => invoke<NavigationView>('navigation_settings'),
+
+  saveNavigationSettings: (items: NavigationItem[], baseline: FileRevision | null) =>
+    invoke<NavigationView>('save_navigation_settings', { items, baseline }),
 
   /**
    * Read the project's log.

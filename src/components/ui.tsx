@@ -22,109 +22,58 @@
  */
 
 import type { ReactNode } from 'react';
+import {
+  Archive,
+  BookOpen,
+  Briefcase,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  FileText,
+  Files,
+  Image,
+  LayoutDashboard,
+  ListTree,
+  Palette,
+  Paperclip,
+  PenLine,
+  Rocket,
+  ScrollText,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
 import { Feedback } from './Notifications';
 
-// ---------------------------------------------------------------------------------------------------
-// Icons: geometry only, stroked with `currentColor` so a colour can never be baked into one.
-// ---------------------------------------------------------------------------------------------------
+const LUCIDE_ICONS = {
+  edit: PenLine,
+  articles: FileText,
+  pages: Files,
+  knowledge: BookOpen,
+  preview: Eye,
+  works: Briefcase,
+  logs: ScrollText,
+  clip: Paperclip,
+  image: Image,
+  grid: LayoutDashboard,
+  tag: Rocket,
+  deploy: Upload,
+  archive: Archive,
+  sparkle: Sparkles,
+  palette: Palette,
+  menu: ListTree,
+  sliders: SlidersHorizontal,
+  settings: Settings,
+  collapse: ChevronLeft,
+  expand: ChevronRight,
+} as const;
 
-const ICONS = {
-  edit: (
-    <>
-      <path d="M12 20h8" />
-      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
-    </>
-  ),
-  logs: (
-    <>
-      <path d="M4 6h16" />
-      <path d="M4 12h16" />
-      <path d="M4 18h10" />
-    </>
-  ),
-  clip: (
-    <path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 6" />
-  ),
-  image: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <circle cx="9" cy="10" r="2" />
-      <path d="M21 16l-5-5-6 6-2-2-5 5" />
-    </>
-  ),
-  grid: (
-    <>
-      <rect x="3" y="3" width="7" height="7" rx="1.5" />
-      <rect x="14" y="3" width="7" height="7" rx="1.5" />
-      <rect x="3" y="14" width="7" height="7" rx="1.5" />
-      <rect x="14" y="14" width="7" height="7" rx="1.5" />
-    </>
-  ),
-  tag: (
-    <>
-      <path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" />
-      <circle cx="7.5" cy="7.5" r="1.5" />
-    </>
-  ),
-  deploy: (
-    <>
-      <path d="M12 17V4" />
-      <path d="M7 9l5-5 5 5" />
-      <path d="M4 20h16" />
-    </>
-  ),
-  archive: (
-    <>
-      <rect x="3" y="4" width="18" height="5" rx="1.5" />
-      <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9" />
-      <path d="M10 14h4" />
-    </>
-  ),
-  sparkle: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />,
-  menu: (
-    <>
-      <path d="M4 7h16M4 12h16M4 17h16" />
-      <circle cx="8" cy="7" r="1" />
-      <circle cx="15" cy="12" r="1" />
-      <circle cx="10" cy="17" r="1" />
-    </>
-  ),
-  sliders: (
-    <>
-      <path d="M4 8h16" />
-      <path d="M4 16h16" />
-      <circle cx="9" cy="8" r="2" />
-      <circle cx="15" cy="16" r="2" />
-    </>
-  ),
-  settings: (
-    <>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.7 2.9-.2-.1a1.7 1.7 0 0 0-1.8 0l-.2.1h-3.4l-.1-.2a1.7 1.7 0 0 0-1.5-1h-.2a1.7 1.7 0 0 0-1.5 1l-.1.2H5.7L4 17l.1-.1a1.7 1.7 0 0 0 .3-1.9l-.1-.2v-3.4l.2-.1a1.7 1.7 0 0 0 1-1.5v-.2a1.7 1.7 0 0 0-1-1.5l-.2-.1V4.6l2.9-1.7.1.1a1.7 1.7 0 0 0 1.9.3l.2-.1h3.4l.1.2a1.7 1.7 0 0 0 1.5 1h.2a1.7 1.7 0 0 0 1.5-1l.1-.2h3.4L21 6l-.1.1a1.7 1.7 0 0 0-.3 1.9l.1.2v3.4l-.2.1a1.7 1.7 0 0 0-1 1.5v.2a1.7 1.7 0 0 0 1 1.5l.2.1" />
-    </>
-  ),
-  collapse: <path d="m15 18-6-6 6-6" />,
-  expand: <path d="m9 18 6-6-6-6" />,
-} satisfies Record<string, ReactNode>;
-
-export type IconName = keyof typeof ICONS;
+export type IconName = keyof typeof LUCIDE_ICONS;
 
 export function Icon({ name }: { name: IconName }) {
-  return (
-    <svg
-      className="icon"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.6}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {ICONS[name]}
-    </svg>
-  );
+  const Glyph = LUCIDE_ICONS[name];
+  return <Glyph className="icon" size={17} strokeWidth={1.75} aria-hidden="true" />;
 }
 
 /** The Anthropic radial-spike mark, as `DESIGN.md`'s "Decorative Depth" section describes it. */
@@ -269,7 +218,9 @@ export function StateBlock({
   /** A block inside a card rather than a page-level statement. */
   inline?: boolean;
 }) {
-  if (!inline && (tone === 'success' || (onDismiss && (tone === 'error' || tone === 'warning' || tone === 'info')))) {
+  // Only ephemeral success / dismissible info banners route to the 5-second toast.
+  // Errors and warnings ALWAYS stay visible inline on the page until resolved or dismissed.
+  if (!inline && (tone === 'success' || (onDismiss && tone === 'info'))) {
     return <Feedback tone={tone} title={title} message={description ?? title} actions={actions} />;
   }
   const resolved = role === 'none' ? undefined : (role ?? STATE_ROLE[tone]);

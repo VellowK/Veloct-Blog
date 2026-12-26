@@ -202,7 +202,7 @@ export default function PublishPanel({
           className="primary"
           onClick={() => void publish()}
           disabled={busy}
-          title={blocked ?? '检查改动、构建一次并打标签(handoff.md 第 19.3 节)'}
+          title={blocked ?? '检查改动、构建静态站点并打发布标签'}
         >
           {busy ? '构建中…' : '发布'}
         </button>
@@ -278,7 +278,7 @@ export default function PublishPanel({
                   className={display.canStart ? 'primary' : ''}
                   onClick={() => void startInstall()}
                   disabled={installBusy || !display.canStart}
-                  title="在 site/ 里运行 npm install(使用系统的 npm;Veloct 不自带 npm)"
+                  title="在 site/ 里运行 npm install（使用系统的 npm；Veloct Blog 不自带 npm）"
                 >
                   {display.actionLabel}
                 </button>
@@ -345,7 +345,7 @@ export default function PublishPanel({
               type="button"
               onClick={() => void publish(release.release_id)}
               disabled={busy}
-              title="以这个发布为来源重新发布(handoff.md 第 14.13 与 14.14 节)"
+              title="以该历史发布为基准重新构建并发布"
             >
               重发 / 回滚到此
             </button>

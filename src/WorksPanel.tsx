@@ -376,7 +376,7 @@ export default function WorksPanel({ enabled }: Props) {
       const separator = directory.includes('\\') ? '\\' : '/';
       const destination = `${directory}${directory.endsWith(separator) ? '' : separator}${work.metadata.slug}.zip`;
       const written = await api.exportWork(work.metadata.id, destination);
-      setNotice(`已导出 ${written} 个文件到 ${destination}。导出可以被重新导入(§10.5)。`);
+      setNotice(`已导出 ${written} 个文件到 ${destination}，导出包可重新导入。`);
     }, '导出完成。');
 
   const doRemove = (work: WorkView) =>
@@ -601,7 +601,7 @@ export default function WorksPanel({ enabled }: Props) {
                     <p className="muted">
                       选择一个图片文件作为封面截图。它会被复制到作品的{' '}
                       <code>preview/screenshot.webp</code>,随项目一起备份和提交。这个构建没有无头浏览器,
-                      因此不会自动截图(§10.3 的封面来自这里)。
+                      因此不会自动截图（作品封面来自此处上传的预览图）。
                     </p>
                     <div className="row">
                       <label className="grow">

@@ -99,6 +99,8 @@ pub fn run() {
             commands::current_project,
             commands::site_settings,
             commands::save_site_settings,
+            commands::navigation_settings,
+            commands::save_navigation_settings,
             commands::save_site_avatar,
             commands::save_site_cover,
             commands::sync_github_activity,

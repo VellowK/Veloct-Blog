@@ -16,7 +16,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use veloct_app::{CommandError, CreateProjectOptions, ProjectService, SaveSiteSettingsView, SiteSettings, SiteSettingsView};
+use veloct_app::{
+    navigation::{NavigationItem, NavigationService, NavigationView},
+    CommandError, CreateProjectOptions, ProjectService, SaveSiteSettingsView, SiteSettings,
+    SiteSettingsView,
+};
 use veloct_content::{
     ConflictKind, ContentKind, CreateOptions, LoadedDocument, ReferenceRepair, RibbonEntry,
     SaveOutcome, SaveStatus, WipState, WipTransition,
@@ -37,7 +41,7 @@ pub struct AppInfo {
 impl AppInfo {
     pub fn current() -> Self {
         Self {
-            name: "Veloct".to_string(),
+            name: "Veloct Blog".to_string(),
             version: veloct_core::VERSION.to_string(),
             site_template_version: veloct_core::VERSION.to_string(),
         }
@@ -283,7 +287,7 @@ pub fn create_project(
     let root = std::path::PathBuf::from(&path);
     let options = CreateProjectOptions {
         name,
-        default_author: default_author.unwrap_or_else(|| "Veloct".to_string()),
+        default_author: default_author.unwrap_or_else(|| "Veloct Blog".to_string()),
     };
     ProjectService::create(
         &root,
@@ -327,6 +331,24 @@ pub fn current_project(state: State<'_, AppState>) -> Option<ProjectView> {
 #[tauri::command]
 pub fn site_settings(state: State<'_, AppState>) -> Result<SiteSettingsView, CommandError> {
     Ok(state.project()?.site_settings().read()?)
+}
+
+/// Read the website sidebar navigation from `data/nav.json` (falling back to built-in defaults).
+#[tauri::command]
+pub fn navigation_settings(state: State<'_, AppState>) -> Result<NavigationView, CommandError> {
+    let project = state.project()?;
+    Ok(NavigationService::new(project.path()).read()?)
+}
+
+/// Persist website sidebar navigation to `data/nav.json` so Astro builds reflect menu edits.
+#[tauri::command]
+pub fn save_navigation_settings(
+    state: State<'_, AppState>,
+    items: Vec<NavigationItem>,
+    baseline: Option<FileRevision>,
+) -> Result<NavigationView, CommandError> {
+    let project = state.project()?;
+    Ok(NavigationService::new(project.path()).save(items, baseline)?)
 }
 
 /// Save editable site settings, refusing to overwrite an externally changed file.
@@ -1166,7 +1188,7 @@ mod tests {
     #[test]
     fn app_info_reports_the_version_and_the_template_version() {
         let info = AppInfo::current();
-        assert_eq!(info.name, "Veloct");
+        assert_eq!(info.name, "Veloct Blog");
         assert_eq!(info.version, veloct_core::VERSION);
         assert_eq!(info.site_template_version, veloct_core::VERSION);
     }

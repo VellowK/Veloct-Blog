@@ -34,8 +34,8 @@ export const siteDir = here;
  * deterministic result before any project configuration exists.
  */
 const DEFAULTS = {
-  name: 'Veloct',
-  description: 'A personal site built with Veloct.',
+  name: 'Veloct Blog',
+  description: 'A personal site built with Veloct Blog.',
   url: 'https://example.com',
   base: '/',
   language: 'zh-CN',

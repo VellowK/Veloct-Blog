@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Sign Veloct's build artefacts with a LOCAL, self-signed code-signing certificate.
 
@@ -163,7 +163,7 @@ if ($Files.Count -gt 0) {
     }
 }
 if ($Installer) {
-    $targets += Get-ChildItem (Join-Path $repoRoot 'target/release/bundle/nsis') -Filter 'Veloct_*_x64-setup.exe' -ErrorAction SilentlyContinue |
+    $targets += Get-ChildItem (Join-Path $repoRoot 'target/release/bundle/nsis') -Filter 'Veloct*_x64-setup.exe' -ErrorAction SilentlyContinue |
         Select-Object -ExpandProperty FullName
 }
 if ($targets.Count -eq 0) {

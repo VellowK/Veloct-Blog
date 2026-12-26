@@ -283,8 +283,7 @@ export default function BackupPanel({ enabled, mode: panelMode = 'manage' }: { e
       {panelMode === 'settings' && (
       <Card className="cloud-backup" title={`云端备份目标 (${cloudTargets.length}/3 默认保留)`}>
         <p className="muted hint">
-          handoff.md §17.4 只支持 GitHub 与 S3/S3-compatible 两种云端目标;§17.2 要求目标必须是<strong>私有</strong>的,
-          因为备份包未加密。凭据保存在操作系统凭据库,不进入 SQLite、日志或备份包(§12)。
+          支持 GitHub 与 S3 兼容存储两种云端备份目标。由于备份包未加密，目标仓库或存储桶必须是<strong>私有</strong>的；凭据仅保存在操作系统凭据库中，不进入配置、日志或备份包。
         </p>
 
         {cloudTargets.length === 0 && <p className="muted">还没有配置云端目标,备份只写在本机。</p>}
@@ -457,7 +456,7 @@ export default function BackupPanel({ enabled, mode: panelMode = 'manage' }: { e
                 setTargetForm({ ...targetForm, privateConfirmed: event.target.checked })
               }
             />
-            <span>我确认该目标是私有仓库 / 私有 bucket(§17.2 必需)</span>
+            <span>我确认该目标是私有仓库 / 私有存储桶</span>
           </label>
           <button
             type="button"
@@ -511,12 +510,12 @@ export default function BackupPanel({ enabled, mode: panelMode = 'manage' }: { e
               checked={acknowledged}
               onChange={(event) => setAcknowledged(event.target.checked)}
             />
-            <span>我已查看 Secret 扫描结果,仍要上传本次备份(§17.3)</span>
+            <span>我已查看敏感信息扫描结果，仍要上传本次备份</span>
           </label>
         </div>
         <p className="muted hint">
           {selectedTargets.length > 0
-            ? `本次只上传勾选的 ${selectedTargets.length} 个目标(§17.8)。`
+            ? `本次只上传勾选的 ${selectedTargets.length} 个目标。`
             : '未勾选任何目标:本次会上传全部已启用目标。'}
         </p>
 

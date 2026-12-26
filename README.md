@@ -1,8 +1,8 @@
-# Veloct
+# Veloct Blog
 
 **把写作、个人主页和静态网站发布，放进一个本地优先的桌面工作台。**
 
-Veloct 面向个人站长：在本地管理 Markdown、知识库与作品，预览真实 Astro 网站，再按需发布、部署和备份。桌面使用 Tauri 2、Rust 与 React，网站模板使用 Astro。
+Veloct Blog 面向个人站长：在本地管理 Markdown、知识库与作品，预览真实 Astro 网站，再按需发布、部署和备份。桌面使用 Tauri 2、Rust 与 React，网站模板使用 Astro。
 
 [下载 Windows 版](<https://github.com/VellowK/Veloct-Blog/releases/latest>) · [浏览源码](<https://github.com/VellowK/Veloct-Blog/tree/master>) · [下载最新源码 ZIP](<https://github.com/VellowK/Veloct-Blog/archive/refs/heads/master.zip>) · [提交问题](<https://github.com/VellowK/Veloct-Blog/issues>) · [GPL-3.0 许可证](<LICENSE>)
 
@@ -18,7 +18,7 @@ Veloct 面向个人站长：在本地管理 Markdown、知识库与作品，预�
 - **备份与恢复**：本地及可配置云备份，恢复先生成计划，再确认执行；凭据保留在操作系统凭据库。
 - **统一暗色后台**：暖炭灰层级、统一标题、卡片和表单，以及可查看完整详情的操作通知。
 
-Veloct 当前以 **单用户、单站点** 为边界，不是多人协作 CMS，也不包含已经移除的 AI 建页功能。
+Veloct Blog 当前以 **单用户、单站点** 为边界，不是多人协作 CMS，也不包含已经移除的 AI 建页功能。
 
 ## 下载与使用
 
@@ -31,7 +31,7 @@ Veloct 当前以 **单用户、单站点** 为边界，不是多人协作 CMS，
    Get-FileHash .\Veloct_1.0.1_x64-setup.exe -Algorithm SHA256
    ```
 
-3. 安装后新建项目，或打开已有的 Veloct 项目；随后在工作台编辑内容、配置外观并预览。
+3. 安装后新建项目，或打开已有的 Veloct Blog 项目；随后在工作台编辑内容、配置外观并预览。
 4. 云存储、备份与部署是可选操作，需要自行配置对应服务。发布或保存设置不会自动部署。
 
 **签名说明**：1.0.1 发布文件的 Authenticode 校验通过，但使用的是维护者本机自签证书，并非公共受信代码签名。其他电脑可能出现未知发布者或 SmartScreen 提示；请核验下载来源和哈希后自行判断，不必为运行软件盲目信任证书或关闭系统防护。
@@ -48,7 +48,7 @@ cd Veloct-Blog
 # 如需查看原始 1.0.1 发布快照：git switch --detach v1.0.1
 ```
 
-应用源码仓库与用户的网站项目是两个目录。新建网站项目时，Veloct 将模板复制进去；用户的文章、凭据和站点配置不应被提交到应用仓库。
+应用源码仓库与用户的网站项目是两个目录。新建网站项目时，Veloct Blog 将模板复制进去；用户的文章、凭据和站点配置不应被提交到应用仓库。
 
 | 目录 | 用途 |
 |---|---|
@@ -154,8 +154,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1 -NoSign
 
 ## 许可证
 
-Copyright (C) 2026 Vellow and Veloct contributors.
+Copyright (C) 2026 Vellow and Veloct Blog contributors.
 
-Veloct 自本次开源许可整理起采用 **GNU General Public License v3.0 only（SPDX：`GPL-3.0-only`）**。完整条款见 [LICENSE](<LICENSE>)。允许使用、修改与商业用途；向他人分发程序或衍生版本时，须遵守 GPL-3.0 的许可证、对应源码和声明要求。本程序不提供任何担保。
+Veloct Blog 自本次开源许可整理起采用 **GNU General Public License v3.0 only（SPDX：`GPL-3.0-only`）**。完整条款见 [LICENSE](<LICENSE>)。允许使用、修改与商业用途；向他人分发程序或衍生版本时，须遵守 GPL-3.0 的许可证、对应源码和声明要求。本程序不提供任何担保。
 
 第三方依赖保留各自许可证；本许可不改变用户自行撰写的文章、上传的图片或其他个人内容的权利归属。历史分支 / 标签保留当时的许可记录，本次不会重写已发布标签或替换 1.0.1 安装包。

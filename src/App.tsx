@@ -65,7 +65,8 @@ import DocumentResourcePanel from './DocumentResourcePanel';
 import AttachmentPanel from './AttachmentPanel';
 import BackupPanel from './BackupPanel';
 import SiteSettingsPanel from './SiteSettingsPanel';
-import NavigationPanel, { type CustomMenu } from './NavigationPanel';
+import NavigationPanel from './NavigationPanel';
+import { InputDialog } from './components/ActionDialogs';
 import DeployPanel from './DeployPanel';
 import LogView from './LogView';
 import { useNavigationHistory } from './lib/navigationHistory';
@@ -129,27 +130,27 @@ const NAV_GROUPS: Array<{ label: string; entries: NavEntry[] }> = [
   {
     label: '工作区',
     entries: [
-      { id: 'preview', label: '页面预览', icon: 'grid', title: '打开站点预览页' },
-      { id: 'articles', label: '文章管理', icon: 'edit', title: '管理和编辑文章' },
-      { id: 'pages', label: '页面管理', icon: 'grid', title: '管理和编辑页面' },
-      { id: 'knowledge', label: '知识库管理', icon: 'archive', title: '管理和编辑知识库' },
+      { id: 'preview', label: '页面预览', icon: 'preview', title: '打开真实 Astro 站点预览' },
+      { id: 'articles', label: '文章管理', icon: 'articles', title: '管理和编辑文章' },
+      { id: 'pages', label: '页面管理', icon: 'pages', title: '管理和编辑普通页面' },
+      { id: 'knowledge', label: '知识库管理', icon: 'knowledge', title: '管理和编辑知识库与外链目录' },
       { id: 'attachments', label: '附件管理', icon: 'clip', title: '管理上传的图片与文件' },
-      { id: 'works', label: '作品管理', icon: 'grid', title: '导入和管理独立作品' },
+      { id: 'works', label: '作品管理', icon: 'works', title: '导入和管理独立静态作品' },
     ],
   },
   {
-    label: '其他选项',
+    label: '发布与外观',
     entries: [
-      { id: 'appearance', label: '外观', icon: 'sparkle', title: '管理站点信息与站点美化' },
-      { id: 'publish', label: '构建与发布', icon: 'tag', title: '检查改动、构建一次并打标签(handoff.md 第 19.3 节)' },
+      { id: 'appearance', label: '外观', icon: 'palette', title: '管理站点信息、动效与备案' },
+      { id: 'navigation', label: '菜单管理', icon: 'menu', title: '管理网站左侧导航菜单（写入 data/nav.json）' },
+      { id: 'publish', label: '构建与发布', icon: 'tag', title: '检查改动、构建站点并保存发布快照' },
     ],
   },
   {
     label: '维护',
     entries: [
-      { id: 'navigation', label: '菜单管理', icon: 'menu', title: '管理网站左侧菜单' },
-      { id: 'backups', label: '备份与恢复', icon: 'archive', title: '备份与恢复(handoff.md 第 17 节)' },
-      { id: 'logs', label: '运行日志', icon: 'logs', title: '查看运行日志(handoff.md 第 18 节)' },
+      { id: 'backups', label: '备份与恢复', icon: 'archive', title: '本地与云端备份及恢复' },
+      { id: 'logs', label: '运行日志', icon: 'logs', title: '查看应用运行与构建日志' },
     ],
   },
 ];
@@ -422,14 +423,7 @@ export default function App() {
 
   /** The single active view. Mutually exclusive, which seven booleans could not guarantee. */
   const [view, setView] = useState<ViewId>('dashboard');
-  const [customMenus, setCustomMenus] = useState<CustomMenu[]>([
-    { id: 'home', label: '首页', url: '/', visible: true, builtin: true },
-    { id: 'articles', label: '文章', url: '/article/', visible: true, builtin: true },
-    { id: 'pages', label: '页面', url: '/about/', visible: true, builtin: true },
-    { id: 'archive', label: '归档', url: '/archive/', visible: true, builtin: true },
-    { id: 'links', label: '友链', url: '/links/', visible: true, builtin: true },
-  ]);
-  // The automatic backup rule (handoff.md section 17.5).
+  const [creatingKind, setCreatingKind] = useState<ContentKind | null>(null);
   const [autoBackup, setAutoBackup] = useState<AutoBackupStateView | null>(null);
 
   const refresh = useCallback(async () => {
@@ -561,7 +555,7 @@ export default function App() {
     try {
       let selectedPath = requestedPath;
       if (!selectedPath) {
-        const choice = await chooseDirectory({ directory: true, multiple: false, title: '选择 Veloct 项目文件夹' });
+        const choice = await chooseDirectory({ directory: true, multiple: false, title: '选择 Veloct Blog 项目文件夹' });
         if (typeof choice !== 'string') return;
         selectedPath = choice;
         setPathInput(choice);
@@ -610,9 +604,12 @@ export default function App() {
     await refresh();
   };
 
-  const createDocument = async (kind: ContentKind) => {
-    const title = window.prompt(kind === 'article' ? '文章标题' : kind === 'page' ? '页面标题' : '知识库条目标题');
-    if (!title) return;
+  const createDocument = (kind: ContentKind) => {
+    setCreatingKind(kind);
+  };
+
+  const confirmCreateDocument = async (kind: ContentKind, title: string) => {
+    setCreatingKind(null);
     try {
       const created = await api.createDocument({ kind, title });
       await refresh();
@@ -740,19 +737,6 @@ export default function App() {
     // Use liveness, not the polled object/state: starting → running is not a new idle period.
   }, [project?.path, previewInUse, previewBusy,
     previewState === 'running' || previewState === 'starting' || previewRetrying, changePreview]);
-  useEffect(() => {
-    if (!project?.path) return;
-    const key = `veloct.navigation:${project.path}`;
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
-      if (Array.isArray(saved)) setCustomMenus(saved);
-    } catch { /* use built-in defaults */ }
-  }, [project?.path]);
-
-  const updateCustomMenus = (menus: CustomMenu[]) => {
-    setCustomMenus(menus);
-    if (project?.path) localStorage.setItem(`veloct.navigation:${project.path}`, JSON.stringify(menus));
-  };
 
   const activeNavId: ViewId = view === 'editor' && document
     ? CONTENT_VIEWS[document.kind]
@@ -778,8 +762,8 @@ export default function App() {
     <div className="app">
       <aside className={`sidebar${sidebarCollapsed ? ' sidebar--collapsed' : ''}`}>
         <div className="brand">
-          <img src={brandLogo} className="brand-mark" alt="Veloct" />
-          <span className="brand-word">Veloct</span>
+          <img src={brandLogo} className="brand-mark" alt="Veloct Blog" />
+          <span className="brand-word">Veloct Blog</span>
           <button type="button" className="sidebar-toggle" onClick={toggleSidebar} aria-label={sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'} title={sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}>
             <Icon name={sidebarCollapsed ? 'expand' : 'collapse'} />
           </button>
@@ -961,7 +945,7 @@ export default function App() {
             </div>
 
           ) : view === 'navigation' ? (
-            <NavigationPanel key={project?.path ?? 'no-project'} menus={customMenus} pages={documents} onChange={updateCustomMenus} />
+            <NavigationPanel key={project?.path ?? 'no-project'} projectPath={project?.path ?? null} pages={documents} />
           ) : view === 'publish' ? (
             <div className="page page--panel">
               {/* `projectPath` is passed so the panel re-reads the install state when a DIFFERENT
@@ -1022,7 +1006,7 @@ export default function App() {
                 </div>
               ) : (
                 <SiteSettingsPanel
-                  key={`${project?.path ?? 'no-project'}:${appearanceSection}`}
+                  key={project?.path ?? 'no-project'}
                   enabled={project !== null}
                   projectPath={project?.path ?? null}
                   onlySection={appearanceSection}
@@ -1048,9 +1032,9 @@ export default function App() {
                {settingsSection === 'deploy' && <DeployPanel enabled={project !== null} />}
               {settingsSection === 'attachments' && <AttachmentPanel key={project?.path ?? 'no-project'} enabled={project !== null} mode="settings" />}
               {settingsSection === 'network-images' && <NetworkImagePanel key={project?.path ?? 'no-project'} enabled={project !== null} mode="settings" onInsertMarkdown={(markdown) => {
-                if (!document) { reportStatus('请先打开一篇文章,再插入网络图片 Markdown', 'warning'); return; }
+                if (!document) { reportStatus('请先打开一篇文章，再插入网络图片', 'warning'); return; }
                 const next = `${source.trimEnd()}\n\n${markdown}\n`;
-                setSource(next); autosave.onChange(next); reportStatus('已插入网络图片 Markdown', 'success');
+                setSource(next); autosave.onChange(next); setView('editor'); reportStatus('已插入网络图片并返回编辑器', 'success');
               }} />}
                {settingsSection === 'backup' && <BackupPanel enabled={project !== null} mode="settings" />}
 
@@ -1078,14 +1062,7 @@ export default function App() {
                   {document ? (
                     <>
                       <PageHeader
-                        title={
-                          <input
-                            className="title-input"
-                            value={document.title}
-                            readOnly
-                            title="标题在 frontmatter 中编辑"
-                          />
-                        }
+                        title={KIND_LABEL[document.kind]}
                         description={document.route}
                         actions={
                           <div className="wip-controls">
@@ -1135,7 +1112,7 @@ export default function App() {
                             <>
                               <p>{conflict.conflict_message}</p>
                               <p className="muted">
-                                Veloct 没有覆盖磁盘上的内容。你的编辑仍在编辑器里。
+                                Veloct Blog 没有覆盖磁盘上的内容。你的编辑仍在编辑器里。
                               </p>
                             </>
                           }
@@ -1234,7 +1211,29 @@ export default function App() {
         </footer>
       </div>
 
-
+      <InputDialog
+        open={creatingKind !== null}
+        title={
+          creatingKind === 'article'
+            ? '新建文章'
+            : creatingKind === 'page'
+              ? '新建页面'
+              : '新建知识库条目'
+        }
+        label={
+          creatingKind === 'article'
+            ? '文章标题'
+            : creatingKind === 'page'
+              ? '页面标题'
+              : '知识库条目标题'
+        }
+        placeholder="输入标题…"
+        confirmLabel="创建并编辑"
+        onCancel={() => setCreatingKind(null)}
+        onSubmit={(title) => {
+          if (creatingKind) void confirmCreateDocument(creatingKind, title);
+        }}
+      />
     </div>
   );
 }

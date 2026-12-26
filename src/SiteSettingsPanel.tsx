@@ -422,7 +422,6 @@ export default function SiteSettingsPanel({ enabled, mode = 'settings', projectP
           {mode === 'settings' && activeSection === 'seo' && <div className="settings-form">
             <label className="settings-check"><input type="checkbox" checked={!settings.seo.allow_indexing} onChange={(event) => updateSeo({ allow_indexing: !event.target.checked })} /><span>屏蔽搜索引擎</span></label>
             <div className="settings-field settings-field--wide"><label htmlFor="seo-keywords">站点关键词</label><input id="seo-keywords" placeholder="用逗号分隔" value={(settings.seo as SiteSettings['seo'] & { keywords?: string }).keywords ?? ''} onChange={(event) => updateSeo({ keywords: event.target.value } as Partial<SiteSettings['seo']>)} /></div>
-            <div className="settings-field settings-field--wide"><label htmlFor="site-description">站点描述</label><textarea id="site-description" rows={3} value={settings.description} onChange={(event) => update({ description: event.target.value })} /></div>
             <div className="settings-field settings-field--wide"><label htmlFor="seo-injection">SEO HTML 注入(Baidu / Google / Bing)</label><textarea id="seo-injection" rows={5} placeholder="粘贴验证平台提供的 meta 或 script 标签" value={(settings.seo as SiteSettings['seo'] & { html_injection?: string }).html_injection ?? ''} onChange={(event) => updateSeo({ html_injection: event.target.value } as Partial<SiteSettings['seo']>)} /></div>
           </div>}
           {mode === 'settings' && activeSection === 'filing' && <div className="settings-form">

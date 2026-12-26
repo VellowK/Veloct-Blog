@@ -309,7 +309,7 @@ export default function DeployPanel({ enabled }: { enabled: boolean }) {
         {kind === 'github_pages' && <p className="muted hint">
           先创建公开仓库「用户名.github.io」并初始化 README，填写「用户名/用户名.github.io」。
           Fine-grained Token 仅授权该网站仓库，Contents 与 Pages 需读写；首次自动开启 Pages 还需 Administration 写权限。
-          Veloct 仅更新专用 gh-pages 分支，不修改源码默认分支。仅支持根域名主站，不接管已有 Actions、其他发布分支或自定义域名。
+          Veloct Blog 仅更新专用 gh-pages 分支，不修改源码默认分支。仅支持根域名主站，不接管已有 Actions、其他发布分支或自定义域名。
           保存配置不会上传；发布/构建后点击「部署当前构建」，等待 GitHub 确认本次提交上线。
         </p>}
         {isEdgeOneKind(kind) && <p className="muted hint">

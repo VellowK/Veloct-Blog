@@ -66,6 +66,7 @@ import {
   type StorageTargetDraft,
 } from './lib/storageTargetForm';
 import { Card, Field, PageHeader, StateBlock } from './components/ui';
+import { ConfirmDialog } from './components/ActionDialogs';
 import S3ConfigFields from './S3ConfigFields';
 import { s3Defaults, uploadTargets, storageThumbnail } from './lib/s3Form';
 import './s3-config.css';
@@ -145,6 +146,12 @@ export default function AttachmentPanel({
   const [lastAdd, setLastAdd] = useState<AddAttachmentView | null>(null);
   /** An ACTION is running. Every button that changes something is disabled while it is true. */
   const [busy, setBusy] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    description: string;
+    danger?: boolean;
+    onConfirm: () => void;
+  } | null>(null);
   /** The read is in flight, so the page can say so instead of showing an empty pool that is not empty. */
   const [reading, setReading] = useState(false);
   /** Whether the pool has ever been read. Distinguishes "loading" from "nothing here". */
@@ -344,14 +351,14 @@ export default function AttachmentPanel({
       setEditingId(null);
       setDirty(false);
       setHiddenFilled([]);
-    }, '存储目标已保存。留空的凭据字段保持原值;新的凭据只写入操作系统凭据库(§12.2)。');
+    }, '存储目标已保存。留空的凭据字段保持原值，新的凭据仅写入操作系统凭据库。');
 
   const removeTarget = (id: string) =>
     run(async () => {
       await api.deleteStorageTarget(id);
       setConfirmDelete(null);
       if (editingId === id) cancelEdit();
-    }, '存储目标已删除,它的凭据也一并从操作系统凭据库移除;已经上传的远程文件没有被删除(§13.8)。');
+    }, '存储目标已删除，凭据也已从操作系统凭据库移除；远程已上传文件不会被自动删除。');
 
   if (!enabled) {
     return (
@@ -536,7 +543,7 @@ export default function AttachmentPanel({
 
           <Card
             title={`附件池(${attachments.length})`}
-            description="上传、引用、缓存是三个独立的轴:它们各自失败,所以各自显示(§13.1)。"
+            description="上传状态、文章引用与本地缓存相互独立，便于分别查看与排查。"
           >
             {attachments.length === 0 ? (
               <StateBlock
@@ -632,22 +639,27 @@ export default function AttachmentPanel({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            void run(async () => {
-                              // A referenced attachment is removed only after the user is told how many articles
-                              // cite it, because section 13.2's reference set exists to make that consequence
-                              // visible.
-                              if (attachment.reference_count > 0) {
-                                const confirmed = window.confirm(
-                                  `这个附件被 ${attachment.reference_count} 篇文章引用,删除后这些引用会失效。继续?`,
-                                );
-                                if (!confirmed) return;
-                              }
-                              await api.removeAttachment(attachment.id);
-                            }, '附件已删除,缓存文件一并移除;远程对象没有被删除(§13.8),要删除它请用“仅删除远程对象”。')
-                          }
+                          onClick={() => {
+                            const doRemove = () =>
+                              void run(async () => {
+                                await api.removeAttachment(attachment.id);
+                              }, '附件已删除，本地缓存一并移除；远程对象未被删除，如需清理请使用“仅删除远程对象”。');
+                            if (attachment.reference_count > 0) {
+                              setPendingConfirm({
+                                title: '确认删除被引用附件',
+                                description: `这个附件被 ${attachment.reference_count} 篇文章引用，删除后这些引用会失效。确定继续吗？`,
+                                danger: true,
+                                onConfirm: () => {
+                                  setPendingConfirm(null);
+                                  doRemove();
+                                },
+                              });
+                            } else {
+                              doRemove();
+                            }
+                          }}
                           disabled={busy}
-                          title="删除记录和缓存文件;远程对象不会被删除(§13.8)"
+                          title="删除本地记录和缓存文件，不会自动删除远程对象"
                         >
                           删除
                         </button>
@@ -657,15 +669,18 @@ export default function AttachmentPanel({
                             className="danger"
                             onClick={() => {
                               const targetId = cleanup.storageTargetId;
-                              if (
-                                targetId === null ||
-                                !window.confirm(`确认删除远程对象?\n\n${cleanup.wording}`)
-                              ) {
-                                return;
-                              }
-                              void run(async () => {
-                                await api.deleteRemoteObject(attachment.id, targetId);
-                              }, '远程对象已删除;文章的 Markdown 引用、附件记录和缓存文件都没有改动(§13.8)。');
+                              if (targetId === null) return;
+                              setPendingConfirm({
+                                title: '确认删除远程对象',
+                                description: cleanup.wording,
+                                danger: true,
+                                onConfirm: () => {
+                                  setPendingConfirm(null);
+                                  void run(async () => {
+                                    await api.deleteRemoteObject(attachment.id, targetId);
+                                  }, '远程对象已删除；文章 Markdown 引用、附件记录和本地缓存均未改动。');
+                                },
+                              });
                             }}
                             disabled={busy || cleanup.disabled}
                             title={cleanup.disabled ? cleanup.disabledReason ?? '' : cleanup.wording}
@@ -725,7 +740,7 @@ export default function AttachmentPanel({
           </Card>
           <Card
             title="存储目标"
-            description="附件上传到哪里去。没有适配器的类型也可以保存配置,但现在无法上传到它(§5.3/§5.4)。"
+            description="配置附件与图片的云端或本地存储目标。"
           >
             {targets.length === 0 ? (
               <StateBlock
@@ -843,8 +858,8 @@ export default function AttachmentPanel({
                   label="标识(id)"
                   hint={
                     editingId === null
-                      ? '附件按这个标识分区去重;保存后再改会让同一个文件看起来像新的(§13.5)。'
-                      : '标识已经写进附件记录,修改它会让已上传的对象看起来属于别的地方(§13.5),所以这里不能改。'
+                      ? '附件按该标识分区去重，保存后不可修改。'
+                      : '标识已写入附件记录，无法修改。'
                   }
                 >
                   <input
@@ -943,7 +958,7 @@ export default function AttachmentPanel({
               </div>
 
               <p className="card-note">
-                留空一个凭据字段表示保留已保存的凭据;填写的凭据只写入操作系统的凭据库,不进入项目文件、日志或备份(§12.2)。
+                留空凭据字段表示保留已保存凭据；新填写的凭据只写入操作系统凭据库，不会进入项目文件、日志或备份。
               </p>
             </div>
           </Card>
@@ -1000,6 +1015,15 @@ export default function AttachmentPanel({
           )}
         </>
       )}
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        title={pendingConfirm?.title ?? ''}
+        description={pendingConfirm?.description ?? ''}
+        danger={pendingConfirm?.danger ?? false}
+        confirmLabel="确认删除"
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => pendingConfirm?.onConfirm()}
+      />
     </div>
   );
 }

@@ -137,7 +137,7 @@ export default function NetworkImagePanel({ enabled, mode = 'manage', onInsertMa
       await api.saveImageSourceKey(current.source, keyInput.trim());
       setKeyInput('');
       setSources(await api.networkImageSources());
-    }, '密钥已保存到操作系统凭据库。§12.1:保存后不会再显示它。');
+    }, '密钥已保存到操作系统凭据库，出于安全考虑保存后不再回显。');
 
   const deleteKey = () =>
     run(async () => {

@@ -25,6 +25,7 @@
     "@tiptap/react": "^3.31.3",
     "@tiptap/starter-kit": "^3.31.3",
     "lowlight": "^3.3.0",
+    "lucide-react": "^1.96.0",
     "yaml": "2.8.1"
   },
   "devDependencies": {

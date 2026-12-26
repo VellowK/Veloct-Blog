@@ -598,7 +598,7 @@ export interface RemoteCleanup {
 }
 
 const REMOTE_CLEANUP_WORDING =
-  '只删除远程对象:不改动文章里的 Markdown 引用,不删除这条附件记录,也不删除缓存文件;删除后该附件可以重新上传(§13.8)。注意:文章里仍然指向这个地址,远程对象删掉后那里会变成断链——Veloct 不会替你改写文章(§13.8 不做自动重写)。';
+  '只删除远程对象：不改动文章里的 Markdown 引用，不删除这条附件记录，也不删除缓存文件；删除后该附件可以重新上传。注意：文章里仍然指向这个地址，远程对象删掉后那里会变成断链——Veloct Blog 不会替你改写文章。';
 
 /**
  * The remote cleanup for one attachment.
