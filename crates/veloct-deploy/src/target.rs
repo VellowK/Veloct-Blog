@@ -441,7 +441,7 @@ impl TargetConfig {
 
     pub fn validate(&self) -> std::result::Result<(), String> {
         if self.id.trim().is_empty() {
-            return Err("a deployment target needs an id".into());
+            return Err("部署目标必须填写标识。".into());
         }
         match self.kind {
             TargetKind::GithubPages => {
@@ -503,7 +503,7 @@ impl TargetConfig {
                 && !origin.starts_with("https://")
             {
                 return Err(format!(
-                    "the works origin {origin:?} must start with http:// or https://"
+                    "作品站域名 {origin:?} 必须以 http:// 或 https:// 开头。"
                 ));
             }
         }

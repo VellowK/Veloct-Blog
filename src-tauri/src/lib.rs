@@ -46,6 +46,21 @@ pub use state::{
 use std::sync::Arc;
 
 use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+/// Warning shown when the user closes the window while site dependencies are still installing.
+///
+/// Closing kills the installer process tree on exit, which can leave `site/node_modules`
+/// half-installed. Returning `None` when idle lets normal closes proceed uninterrupted.
+pub(crate) fn close_during_install_warning(install_running: bool) -> Option<&'static str> {
+    if install_running {
+        Some(
+            "网站依赖仍在安装中。现在关闭窗口会中止安装进程，可能导致 site/node_modules 处于半安装状态。确定要关闭吗？",
+        )
+    } else {
+        None
+    }
+}
 
 /// Build the application state the shipped application runs on.
 ///
@@ -211,6 +226,29 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppState>();
+                if let Some(warning) = close_during_install_warning(state.is_site_install_running()) {
+                    api.prevent_close();
+                    let confirm_window = window.clone();
+                    window
+                        .dialog()
+                        .message(warning)
+                        .title("依赖安装尚未完成")
+                        .kind(MessageDialogKind::Warning)
+                        .buttons(MessageDialogButtons::OkCancelCustom(
+                            "仍要关闭".to_string(),
+                            "继续安装".to_string(),
+                        ))
+                        .show(move |confirmed| {
+                            if confirmed {
+                                let _ = confirm_window.destroy();
+                            }
+                        });
+                }
+            }
+        })
         .build(context)
         .expect("failed to build the Veloct application")
         .run(|app, event| {
@@ -290,5 +328,12 @@ mod tests {
         let name = "veloct-astro-sidecar";
         assert!(!name.contains('/'), "the bare name has no path");
         assert!(!name.ends_with(".exe"), "Tauri appends the platform suffix");
+    }
+
+    #[test]
+    fn close_warning_only_appears_while_site_install_is_running() {
+        assert!(close_during_install_warning(false).is_none());
+        let warning = close_during_install_warning(true).expect("warning while installing");
+        assert!(warning.contains("node_modules"), "{warning}");
     }
 }

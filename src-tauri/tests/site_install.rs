@@ -211,6 +211,7 @@ fn cancelling_the_install_kills_the_tree_it_started() {
     std::fs::write(
         root.join("late-writer.cmd"),
         "@echo off\r\n\
+         echo veloct-install-probe-descendant-running\r\n\
          ping -n 6 127.0.0.1 >nul\r\n\
          if not exist node_modules\\astro\\bin mkdir node_modules\\astro\\bin\r\n\
          echo { \"name\": \"astro\", \"bin\": { \"astro\": \"./bin/astro.mjs\" } }> node_modules\\astro\\package.json\r\n\
@@ -221,7 +222,6 @@ fn cancelling_the_install_kills_the_tree_it_started() {
     let npm = write_stub_npm(
         root,
         "@echo off\r\n\
-         echo veloct-install-probe-sleeping\r\n\
          start /b \"\" \"%~dp0late-writer.cmd\"\r\n\
          ping -n 6 127.0.0.1 >nul\r\n\
          echo veloct-install-probe-finish\r\n\
@@ -235,12 +235,18 @@ fn cancelling_the_install_kills_the_tree_it_started() {
         .expect("the project is settable");
 
     state.start_site_install().expect("the install starts");
+    // Wait until the DESCENDANT itself has emitted output before cancelling: cancelling on a line
+    // printed before `start /b` races process creation, letting `taskkill /T` snapshot the tree
+    // before the grandchild exists.
     let running = wait_until(&state, Duration::from_secs(30), |view| {
-        view.output_tail.contains("veloct-install-probe-sleeping")
+        view.output_tail
+            .contains("veloct-install-probe-descendant-running")
     });
     assert!(
-        running.output_tail.contains("veloct-install-probe-sleeping"),
-        "the stub install must have started before it is cancelled: {}",
+        running
+            .output_tail
+            .contains("veloct-install-probe-descendant-running"),
+        "the descendant must have started before the tree is cancelled: {}",
         running.output_tail
     );
 

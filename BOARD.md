@@ -27,10 +27,6 @@
 
 ### P1 · 真实联调与缺陷修复
 - [ ] 真实云账号端到端验证（须用户明确授权，绝不在聊天索取密钥）：Cloudflare Pages、GitHub Pages、EdgeOne、S3/R2、Lsky Pro、语雀/飞书。
-- [ ] 排查历史偶发不稳定的 Windows 进程树终止测试：`src-tauri/tests/site_install.rs`（`cancelling_the_install_kills_the_tree_it_started`）与 `src-tauri/src/state.rs`（`a_real_spawner_starts_a_process_keeps_its_output_and_kills_its_tree`）。
-- [ ] `crates/veloct-process`：`PreviewSupervisor::start` 在 `exit-before-ready` 分支透传 `output_tail()`，避免 `dist/works` 缺失时丢失可执行 stderr。
-- [ ] 依赖安装期间关闭窗口增加半安装风险确认提示。
-- [ ] 清理中文界面中残余的英文诊断信息（如 `veloct-s3::refused()` 及约十个校验器），并顺手处理 `site_settings.rs:632` 既有 clippy `field_reassign_with_default` 警告。
 
 ### P2 · 打包、发布与安全维护
 - [ ] 评估是否将 `npm` 一并打包进内置 Node 运行时（消除对系统 `npm` 或 `VELOCT_NPM` 的依赖）。
@@ -41,6 +37,12 @@
 ---
 
 ## Done（已完成）
+
+### P1 稳定性与体验修复（2026-12-25）
+- [x] **Windows 进程树终止稳定性**：`veloct-process::kill_process_tree` 识别 `taskkill` 退出码 `128`（含 `"no running instance"` / 本地化乱码场景）并加 `CREATE_NO_WINDOW`；修复 `src-tauri/tests/site_install.rs` 中先输出标记再 `start /b` 导致子进程尚未建树就被 `taskkill /T` 的竞态。
+- [x] **预览提前退出透传 stderr**：核验 `PreviewSupervisor::start` 在 `exit-before-ready` 分支已透传 `output_tail()`，补充单测 `exiting_before_ready_reports_the_child_output_tail`。
+- [x] **依赖安装期间关窗确认**：在 `AppState` 新增 `is_site_install_running()`，在 `src-tauri/src/lib.rs` `CloseRequested` 拦截并弹出原生确认框提示 `site/node_modules` 半安装风险，仅在用户确认「仍要关闭」后销毁窗口。
+- [x] **中文化残余英文诊断与 Clippy 清零**：中文化 `veloct-s3::refused()`、`veloct-github::refused()`、`veloct-backup`、`veloct-deploy`、`veloct-app/site_settings` 校验提示；核验全 workspace `clippy --all-targets` 0 警告。
 
 ### 仓库瘦身、看板化与复活体检（2026-12-25）
 - [x] 清理 `target/` 可再生构建缓存与历史散落文件（仅保留 `target/browser-validation/` Playwright 验证环境）以及根目录 200+ 旧 `.log`、`commit-msg*.txt`、`.baseline/`、`.agent-teams/`、`.dsh/`，释放约 81 GB 空间。

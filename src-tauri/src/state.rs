@@ -867,6 +867,21 @@ impl AppState {
         Ok(install_view(&site, slot.as_ref()))
     }
 
+    /// Whether a site dependency install is currently running.
+    ///
+    /// Used by the window close handler to warn that closing now will kill the installer and may
+    /// leave `site/node_modules` half-installed. Settles any already-exited run first so a
+    /// finished install never blocks closing the window.
+    pub fn is_site_install_running(&self) -> bool {
+        let project = self.current();
+        let mut slot = self.install.lock();
+        if let Some(project) = project.as_ref() {
+            self.settle_install(project, &mut slot);
+        }
+        slot.as_ref()
+            .is_some_and(|run| run.terminal.is_none() && run.handle.is_alive())
+    }
+
     /// Stop the running install, killing npm AND its children.
     ///
     /// Cancelling when nothing is running is not an error: it reports the current state, so a
@@ -2124,6 +2139,30 @@ mod tests {
             let (state, _spawner) = state_with_project(dir.path());
             let view = state.cancel_site_install().unwrap();
             assert_eq!(view.state, SiteInstallState::Idle);
+        });
+    }
+
+    #[test]
+    fn is_site_install_running_tracks_live_cancelled_and_exited_runs() {
+        with_fake_npm(|| {
+            let dir = TempDir::new().unwrap();
+            let (state, spawner) = state_with_project(dir.path());
+            assert!(!state.is_site_install_running());
+
+            state.start_site_install().unwrap();
+            assert!(state.is_site_install_running());
+
+            let child = spawner.last();
+            child.exit(0, "done");
+            assert!(
+                !state.is_site_install_running(),
+                "a finished install must settle and not block window close"
+            );
+
+            state.start_site_install().unwrap();
+            assert!(state.is_site_install_running());
+            state.cancel_site_install().unwrap();
+            assert!(!state.is_site_install_running());
         });
     }
 

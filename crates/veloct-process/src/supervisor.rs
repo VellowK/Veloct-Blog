@@ -614,6 +614,25 @@ impl PreviewStatus {
     }
 }
 
+/// Recognise `taskkill` failures that mean the target process (or an instance in its tree) has
+/// already exited.
+///
+/// Windows `taskkill /PID <pid> /T /F` exits with code `128` (`ERROR_WAIT_NO_CHILDREN`) when the
+/// process is already gone or no running instance remains. On non-English Windows (for example
+/// CP936/GBK Chinese), `String::from_utf8_lossy` mangles localized stderr text, so checking the
+/// exit code is essential alongside the text fallback.
+#[cfg(any(windows, test))]
+fn is_taskkill_already_gone(code: Option<i32>, stderr: &str) -> bool {
+    if code == Some(128) {
+        return true;
+    }
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("not found")
+        || lower.contains("no running instance")
+        || stderr.contains("没有找到")
+        || stderr.contains("没有运行")
+}
+
 /// Kill a process tree.
 ///
 /// Windows needs `taskkill /T`, because `TerminateProcess` on the direct child leaves a Node
@@ -621,8 +640,12 @@ impl PreviewStatus {
 pub fn kill_process_tree(pid: u32) -> Result<()> {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
         let output = std::process::Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| {
                 VeloctError::Preview(format!("could not run taskkill for pid {pid}: {e}"))
@@ -633,7 +656,7 @@ pub fn kill_process_tree(pid: u32) -> Result<()> {
         // `taskkill` also fails when the process is already gone, which is not an error for us: the
         // goal is "not running", and it is already not running.
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("not found") || stderr.contains("没有找到") {
+        if is_taskkill_already_gone(output.status.code(), &stderr) {
             Ok(())
         } else {
             Err(VeloctError::Preview(format!(
@@ -915,6 +938,67 @@ mod tests {
             }
             other => panic!("expected Crashed, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn exiting_before_ready_reports_the_child_output_tail() {
+        struct DyingSpawner;
+        impl ChildSpawner for DyingSpawner {
+            fn spawn(&self, _spec: &PreviewSpec) -> Result<SpawnedChild> {
+                let handle = Arc::new(FakeHandle::with_output(
+                    2000,
+                    "dist/works does not exist; publish first",
+                ));
+                handle.die();
+                Ok(SpawnedChild { handle })
+            }
+        }
+
+        let supervisor = PreviewSupervisor::new(
+            Arc::new(DyingSpawner),
+            Arc::new(NeverReadyProbe),
+            SupervisorConfig {
+                ready_timeout: Duration::from_millis(200),
+                ready_interval: Duration::from_millis(10),
+                ..SupervisorConfig::default()
+            },
+        );
+        let state = supervisor.start(&spec(PreviewRole::Works, 4322)).unwrap();
+        match &state {
+            PreviewState::Crashed { reason, .. } => {
+                assert!(
+                    reason.contains("exited before it became ready on port 4322"),
+                    "{reason}"
+                );
+                assert!(
+                    reason.contains("dist/works does not exist; publish first"),
+                    "stderr tail must be preserved on exit-before-ready: {reason}"
+                );
+            }
+            other => panic!("expected Crashed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn taskkill_already_gone_handles_exit_128_and_no_running_instance() {
+        assert!(is_taskkill_already_gone(
+            Some(128),
+            "ERROR: The process with PID 1234 could not be terminated. Reason: There is no running instance of the task."
+        ));
+        assert!(is_taskkill_already_gone(Some(128), "\u{FFFD}\u{FFFD}"));
+        assert!(is_taskkill_already_gone(
+            Some(1),
+            "ERROR: The process \"1234\" not found."
+        ));
+        assert!(is_taskkill_already_gone(
+            Some(1),
+            "Reason: There is no running instance of the task."
+        ));
+        assert!(is_taskkill_already_gone(Some(1), "错误: 没有找到进程"));
+        assert!(!is_taskkill_already_gone(
+            Some(1),
+            "ERROR: Access is denied."
+        ));
     }
 
     #[test]

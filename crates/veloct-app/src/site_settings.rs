@@ -181,7 +181,7 @@ impl Default for SiteSettings {
 impl SiteSettings {
     pub fn validate(&self) -> Result<()> {
         if self.name.trim().is_empty() {
-            return Err(VeloctError::Invalid("site name must not be empty".into()));
+            return Err(VeloctError::Invalid("站点名称不能为空。".into()));
         }
         crate::github_activity::validate_username(&self.homepage.github_username)?;
         let cover = &self.homepage.cover;
@@ -193,27 +193,27 @@ impl SiteSettings {
             }
         }
         // Old configurations with more contacts remain readable; never silently truncate storage.
-        for (name, count) in [
-            ("articleDisplayCount", self.article_display_count),
-            ("archiveDisplayCount", self.archive_display_count),
-            ("categoryDisplayCount", self.category_display_count),
-            ("tagDisplayCount", self.tag_display_count),
+        for (label, count) in [
+            ("文章列表显示数量", self.article_display_count),
+            ("归档列表显示数量", self.archive_display_count),
+            ("分类列表显示数量", self.category_display_count),
+            ("标签列表显示数量", self.tag_display_count),
         ] {
             if !(1..=100).contains(&count) {
-                return Err(VeloctError::Invalid(format!("{name} must be between 1 and 100")));
+                return Err(VeloctError::Invalid(format!("{label}必须在 1 到 100 之间。")));
             }
         }
         if !self.url.starts_with("http://") && !self.url.starts_with("https://") {
-            return Err(VeloctError::Invalid("site url must use http or https".into()));
+            return Err(VeloctError::Invalid("站点地址必须以 http:// 或 https:// 开头。".into()));
         }
         if self.url.contains([' ', '?', '#']) {
-            return Err(VeloctError::Invalid("site url must not contain spaces or query fragments".into()));
+            return Err(VeloctError::Invalid("站点地址不能包含空格、? 或 #。".into()));
         }
         if !self.base.starts_with('/') || !self.base.ends_with('/') || self.base.contains(['?', '#', '\\']) {
-            return Err(VeloctError::Invalid("site base must be a path beginning and ending with /".into()));
+            return Err(VeloctError::Invalid("站点基础路径必须以 / 开头并以 / 结尾，且不能包含 ?、# 或 \\。".into()));
         }
         if self.language.trim().is_empty() {
-            return Err(VeloctError::Invalid("site language must not be empty".into()));
+            return Err(VeloctError::Invalid("站点语言不能为空。".into()));
         }
         for (name, link) in [
             ("ICP 备案跳转链接", &self.filing.icp_url),
@@ -230,10 +230,10 @@ impl SiteSettings {
             }
         }
         if self.seo.engines.iter().any(|engine| engine.trim().is_empty()) {
-            return Err(VeloctError::Invalid("SEO engine names must not be empty".into()));
+            return Err(VeloctError::Invalid("SEO 搜索引擎名称不能为空。".into()));
         }
         if self.seo.keywords.split(',').any(|keyword| keyword.trim().is_empty()) && !self.seo.keywords.trim().is_empty() {
-            return Err(VeloctError::Invalid("SEO keywords must not contain empty entries".into()));
+            return Err(VeloctError::Invalid("SEO 关键词不能包含空白项。".into()));
         }
         Ok(())
     }

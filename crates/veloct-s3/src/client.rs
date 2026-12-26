@@ -669,18 +669,26 @@ impl S3Client {
     fn refused(&self, what: &str, key: &str, status: u16, response: &HttpResponse) -> VeloctError {
         let text = response.text();
         let detail = parse_error(&text);
+        let action = match what {
+            "upload an object" => "上传对象",
+            "create an object without replacing it" => "条件创建对象",
+            "read an object's metadata" => "读取对象元数据",
+            "list a bucket" => "列举存储桶",
+            "delete an object" => "删除对象",
+            "read the bucket" => "读取存储桶",
+            other => other,
+        };
         let where_ = if key.is_empty() {
-            format!("bucket {}", self.config.bucket)
+            format!("存储桶 {}", self.config.bucket)
         } else {
-            format!("{key} in bucket {}", self.config.bucket)
+            format!("存储桶 {} 中的 {key}", self.config.bucket)
         };
         match detail {
             Some(detail) => VeloctError::Other(format!(
-                "S3 refused to {what} ({where_}): HTTP {status}, {detail}"
+                "S3 拒绝{action}（{where_}）：HTTP {status}，{detail}"
             )),
             None => VeloctError::Other(format!(
-                "S3 refused to {what} ({where_}): HTTP {status}. Check the endpoint, region, bucket and \
-                 the access key's permissions on it."
+                "S3 拒绝{action}（{where_}）：HTTP {status}。请检查 Endpoint、Region、Bucket 以及 Access Key 的访问权限。"
             )),
         }
     }

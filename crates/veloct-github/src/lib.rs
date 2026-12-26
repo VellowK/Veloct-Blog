@@ -234,8 +234,14 @@ impl GitHubContents {
     /// own failures differently — §13.13 an attachment, §17.4 a backup — so the specific variant is the
     /// dependent's to add at its own boundary, and picking one here would label the other wrongly.
     pub fn refused(&self, what: &str, status: u16) -> VeloctError {
+        let action = match what {
+            "upload a file" => "上传文件",
+            "delete a file" => "删除文件",
+            "read the repository" => "读取仓库",
+            other => other,
+        };
         VeloctError::Other(format!(
-            "GitHub refused to {what}: HTTP {status}. Check the token's contents-write access and the branch."
+            "GitHub 拒绝{action}：HTTP {status}。请检查 Token 的仓库内容写入权限与目标分支。"
         ))
     }
 

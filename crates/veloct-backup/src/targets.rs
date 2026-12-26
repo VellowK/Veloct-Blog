@@ -128,16 +128,16 @@ impl CloudTarget {
     /// Validate before the target is used.
     pub fn validate(&self) -> std::result::Result<(), String> {
         if self.id.trim().is_empty() {
-            return Err("a cloud backup target needs an id".into());
+            return Err("云备份目标必须填写标识。".into());
         }
         if self.location.trim().is_empty() {
-            return Err(format!("{} needs a target location", self.kind.label()));
+            return Err(format!("{}必须填写目标位置。", self.kind.label()));
         }
         if self.kind == CloudTargetKind::GitHub {
             let parts: Vec<&str> = self.location.split('/').collect();
             if parts.len() != 2 || parts.iter().any(|part| part.trim().is_empty()) {
                 return Err(format!(
-                    "the GitHub target {:?} must be in owner/repo form",
+                    "GitHub 备份目标 {:?} 必须写成 owner/repo 格式。",
                     self.location
                 ));
             }
@@ -147,8 +147,7 @@ impl CloudTarget {
             // and silently taking the first segment would send the archive somewhere they did not name.
             if self.location.contains('/') {
                 return Err(format!(
-                    "the S3 target {:?} names a bucket, not a path; write the bucket alone and put the \
-                     directory in the prefix",
+                    "S3 备份目标 {:?} 只能填写 Bucket 名称，不能包含路径；目录请填写在前缀中。",
                     self.location
                 ));
             }
@@ -158,14 +157,13 @@ impl CloudTarget {
             let region = self.region.as_deref().unwrap_or("").trim();
             if endpoint.is_empty() && region.is_empty() {
                 return Err(format!(
-                    "the S3 target {:?} needs an endpoint or a region, so its API address can be built",
+                    "S3 备份目标 {:?} 必须填写 Endpoint 或 Region，以便生成 API 地址。",
                     self.location
                 ));
             }
             if self.access_key.as_deref().unwrap_or("").trim().is_empty() {
                 return Err(format!(
-                    "the S3 target {:?} needs an access key ID; the SECRET key belongs in the credential \
-                     store, never here",
+                    "S3 备份目标 {:?} 必须填写 Access Key ID；Secret Key 请保存在系统凭据库中。",
                     self.location
                 ));
             }
@@ -173,12 +171,12 @@ impl CloudTarget {
         if let Some(prefix) = &self.prefix {
             if prefix.contains("..") || prefix.starts_with('/') {
                 return Err(format!(
-                    "the prefix {prefix:?} must be a relative path without .."
+                    "备份前缀 {prefix:?} 必须是相对路径，不能以 / 开头或包含 ..。"
                 ));
             }
         }
         if self.retention == 0 {
-            return Err("the retention must be at least 1".into());
+            return Err("保留份数至少为 1。".into());
         }
         Ok(())
     }
@@ -1033,7 +1031,7 @@ mod tests {
         // A retention of zero would delete the backup just uploaded.
         target.retention = 0;
         assert_eq!(target.effective_retention(), 1);
-        assert!(target.validate().unwrap_err().contains("at least 1"));
+        assert!(target.validate().unwrap_err().contains("至少为 1"));
     }
 
     #[test]
@@ -1050,16 +1048,16 @@ mod tests {
     fn a_target_without_a_location_is_refused() {
         let mut target = github("gh");
         target.location = String::new();
-        assert!(target.validate().unwrap_err().contains("location"));
+        assert!(target.validate().unwrap_err().contains("目标位置"));
     }
 
     #[test]
     fn a_prefix_that_escapes_the_target_is_refused() {
         let mut target = github("gh");
         target.prefix = Some("../outside".to_string());
-        assert!(target.validate().unwrap_err().contains("without .."));
+        assert!(target.validate().unwrap_err().contains(".."));
         target.prefix = Some("/absolute".to_string());
-        assert!(target.validate().unwrap_err().contains("without .."));
+        assert!(target.validate().unwrap_err().contains(".."));
     }
 
     #[test]
