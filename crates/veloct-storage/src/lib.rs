@@ -20,17 +20,11 @@
 
 #![forbid(unsafe_code)]
 
-pub mod ai_settings;
 pub mod db;
 pub mod migrations;
 pub mod models;
 pub mod rebuild;
 
-pub use ai_settings::{
-    read_fallback, read_features, read_models, read_providers, read_settings, record_request,
-    replace_models, set_fallback, set_feature, upsert_provider, delete_provider, AiFallbackRow,
-    AiFeatureRow, AiModelRow, AiProviderRow, AiRequestRecord, AiSettings,
-};
 pub use db::{open, open_at, open_in_memory, MigrationReport};
 // Re-exported because most of this crate's public API takes a `&Connection`: a caller that can call
 // `read_settings` must be able to NAME the type it passes, without taking a direct dependency on the

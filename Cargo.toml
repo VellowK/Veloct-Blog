@@ -11,7 +11,6 @@ members = [
   "crates/veloct-release",
   "crates/veloct-sidecar",
   "crates/veloct-deploy",
-  "crates/veloct-ai",
   "crates/veloct-attach",
   "crates/veloct-github",
   "crates/veloct-s3",
@@ -40,7 +39,6 @@ veloct-process = { path = "crates/veloct-process" }
 veloct-release = { path = "crates/veloct-release" }
 veloct-sidecar = { path = "crates/veloct-sidecar" }
 veloct-deploy = { path = "crates/veloct-deploy" }
-veloct-ai = { path = "crates/veloct-ai" }
 veloct-attach = { path = "crates/veloct-attach" }
 veloct-github = { path = "crates/veloct-github" }
 veloct-s3 = { path = "crates/veloct-s3" }

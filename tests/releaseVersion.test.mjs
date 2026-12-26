@@ -42,6 +42,6 @@ test('Rust workspace and every internal locked crate use the desktop release ver
   const workspaceVersion = read('Cargo.toml').match(/\[workspace\.package\]\s*version\s*=\s*"([^"]+)"/)?.[1];
   assert.equal(workspaceVersion, pkg.version);
   const internal = [...read('Cargo.lock').matchAll(/\[\[package\]\]\s*name = "(veloct-[^"]+)"\s*version = "([^"]+)"/g)];
-  assert.equal(internal.length, 17);
+  assert.equal(internal.length, 16);
   for (const [, name, version] of internal) assert.equal(version, pkg.version, name);
 });

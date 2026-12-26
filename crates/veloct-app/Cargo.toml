@@ -17,7 +17,6 @@ git2 = { workspace = true }
 veloct-process = { workspace = true }
 veloct-release = { workspace = true }
 veloct-deploy = { workspace = true }
-veloct-ai = { workspace = true }
 veloct-attach = { workspace = true }
 veloct-backup = { workspace = true }
 serde = { workspace = true }

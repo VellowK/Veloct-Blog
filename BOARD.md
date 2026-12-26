@@ -2,7 +2,7 @@
 
 > 本文件是 Veloct Blog 项目唯一的进度看板与工作入口，按 **Goal / Todo / Done** 维护。
 > 历史详尽契约、逐轮开发日志与设计分析已精简收敛至本文件；如需追溯原始全文，可在 Git 历史（如标签 `v1.0.1` 或提交 `bf9ac2c`）中查看。
-> 最后更新：2026-12-25
+> 最后更新：2026-12-26
 
 ---
 
@@ -39,6 +39,10 @@
 ## Done（已完成）
 
 ### 真实云端端到端验证与外观/桌面端/模板重构（2026-12-26）
+- [x] **阶段 C · Rust 后端瘦身与模板升级基线更新**：
+  - **清理死代码（约 5,300 行）**：移除 100% 未被调用的 `crates/veloct-ai`（4,651 行）与 `crates/veloct-storage/src/ai_settings.rs`（657 行），同步更新 `Cargo.toml`、`Cargo.lock`、`crates/veloct-app/Cargo.toml`、`crates/veloct-storage/src/lib.rs` 及 `tests/releaseVersion.test.mjs`（工作区内部 crate 由 17 个精简为 16 个，历史 SQLite 迁移脚本保持向后兼容不变）。
+  - **补齐阶段 B 模板升级基线**：在 [project.rs](<crates/veloct-app/src/project.rs>) `TEMPLATE_BASELINE_HASHES` 登记阶段 B 前 7 个官方模板的精确 SHA-256 哈希，并将历史测试重构为基于冻结 fixture（`crates/veloct-app/template-baselines/`），确保老项目可自动备份升级到新版 Astro 模板且不覆盖用户自定义模板。
+  - **验证**：全 workspace `clippy --all-targets` 0 警告；`veloct-app` 207 通过、`veloct-desktop` 157 通过、`veloct-storage` 38 通过；前端 `test:ui` 21 文件 / 273 项全部通过。
 - [x] **阶段 B · Astro 网站模板（`site/`）核心修复与阅读体验升级**：
   - **补齐移动端导航 & 消除侧边栏跳动**：[BaseLayout.astro](<site/src/layouts/BaseLayout.astro>) 新增响应式移动端顶栏与下拉菜单；[LeftSidebar.astro](<site/src/components/LeftSidebar.astro>) + [global.css](<site/src/styles/global.css>) 补齐 SSR 宽度与 `html[data-sidebar-collapsed="1"]` 预渲染规则，消除首屏闪烁。
   - **生产环境剔除编辑器桥接脚本**：`?veloct_editor=1` 仅在开发环境注入，修复监听泄漏并校验安全协议（拒绝 `javascript:`）。
@@ -95,7 +99,7 @@
 
 > 优先级：**用户最新明确要求 > 锁定产品契约 > 规格文档 > 看板记录**
 
-1. **产品边界**：本地优先、单用户、单站点；桌面端仅作为管理工具，不是线上网站运行时。应用源码仓库（`D:\Veloct-Blog`）与用户真实网站项目目录严格分离，绝不混用。桌面 AI 建页入口已移除（共享领域 crate `veloct-ai` 保留，但不恢复 UI/命令入口）。
+1. **产品边界**：本地优先、单用户、单站点；桌面端仅作为管理工具，不是线上网站运行时。应用源码仓库（`D:\Veloct-Blog`）与用户真实网站项目目录严格分离，绝不混用。桌面 AI 建页入口及原闲置 `veloct-ai` crate 已彻底移除。
 2. **数据真相**：
    - 正文（文章 / 普通页面 / 知识库）以 **Markdown** 为唯一真源，按永久 ULID 文件名寻址；SQLite 仅作可重建索引与结构化配置（不使用 YAML 作为网站配置存储）。
    - 作品以 `works/<stable-id>/work.json` + `site/` 为真源，与主站安全隔离。

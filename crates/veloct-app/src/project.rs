@@ -356,6 +356,14 @@ fn template_text(text: &str) -> String {
 // SHA-256 of complete official UTF-8 text with CRLF normalized to LF. These are immutable
 // release baselines, not fingerprints of selected markers or user-editable fragments.
 const TEMPLATE_BASELINE_HASHES: &[(&str, &str)] = &[
+    // Complete official templates shipped immediately before the Stage B Astro overhaul.
+    ("site/src/layouts/BaseLayout.astro", "f43c1dd05d98708a135258417ecca1057c79dfdb4429e9feed28c19ebd3132eb"),
+    ("site/src/styles/global.css", "20551997b4521b40034a95d2dced2f4b08dfd48a829d609014b08763c8a32f7b"),
+    ("site/src/components/LeftSidebar.astro", "f2257184bd78c374b412228cc95339125e2cdc2ba31217585b4c1bf9852d01db"),
+    ("site/src/components/LazyImage.astro", "afce3084cb26cc7ebb99820a51ff2830e5aec631f48ea3bf8e15e9fa751ca7ae"),
+    ("site/src/pages/docs/[...path].astro", "fafed3f2e978e7d37d039ce519be8834ccc5df2c9b30e28db3d1d29848d9815b"),
+    ("site/src/scripts/knowledge-cards.js", "6fd6f0f5f82324a5e38b78990d089070537a09cfa2dc067c5aec3233533300ea"),
+    ("site/src/components/Comments.astro", "84db728c8dd23cf81503c7b1c5fd6e29b8c32a680e6e16938edff896adcefbd2"),
     // Complete official annual-chart templates before moving the shared toggle beside the title.
     ("site/src/components/ProfileHome.astro", "b55fc5ac787f2e849622ff67b5b99f8293eddb2548fb81b2723a1742ec87a7be"),
     ("site/src/components/ActivityHeatmap.astro", "6ca019c471fdb930c6cb314de8118eb639d345f9debbe4b37a99dad3d6007461"),
@@ -724,8 +732,9 @@ mod tests {
     fn empty_home_upgrades_official_templates_but_preserves_content_and_customizations() {
         let template = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let old_home = template_text(include_str!("../template-baselines/src/pages/index.before-clear.astro"));
-        // Reconstruct the exact preceding official layout, not a marker-based approximation.
-        let old_layout = template_text(&std::fs::read_to_string(template.join("site/src/layouts/BaseLayout.astro")).unwrap())
+        // Reconstruct the exact preceding official layout from frozen fixtures, never from the editable site tree.
+        let before_stage_b_layout = template_text(include_str!("../template-baselines/src/layouts/BaseLayout.before-stage-b.astro"));
+        let old_layout = before_stage_b_layout
             .replace("// A legacy/custom home may omit the new prop: never attach the old global sidebar to the home route.\nconst isHome = canonical === '/' || Astro.url.pathname.replace(/\\/+$/, '') === import.meta.env.BASE_URL.replace(/\\/+$/, '');\nconst renderRightSidebar = showRightSidebar && !isHome;\n", "")
             .replace("'author.bio': settings.author?.bio || '', 'description': settings.description || '',", "'author.bio': settings.author?.bio || '',")
             .replace("{renderRightSidebar && (", "{showRightSidebar && (")
@@ -750,6 +759,7 @@ mod tests {
             ("site/src/pages/index.astro", old_home, "9e30e762bf85265c48d8a71de6a885e443398b70e52073ec487be6412066aa53"),
             ("site/src/pages/index.astro", template_text(include_str!("../template-baselines/src/pages/index.blank.astro")), "fd9183efea2f17bc36e04cd1125aac35f2219885c152c87f3f5c400ea94d96c1"),
             ("site/src/layouts/BaseLayout.astro", old_layout, "d1e912891e1dda225d4e6c55b9ac221dc22c46eb1d0eda227bf8059712c55dab"),
+            ("site/src/layouts/BaseLayout.astro", before_stage_b_layout, "f43c1dd05d98708a135258417ecca1057c79dfdb4429e9feed28c19ebd3132eb"),
         ];
         for crlf in [false, true] {
             let dir = tempfile::tempdir().unwrap();
@@ -807,13 +817,14 @@ mod tests {
             assert_eq!(std::fs::read(project.join(relative)).unwrap(), std::fs::read(template.join(relative)).unwrap(), "{relative}");
         }
         assert!(ProjectService::upgrade_builtin_templates(project, &template).unwrap().is_empty());
-        for (relative, from, to) in [
-            ("site/src/scripts/knowledge-cards.js", "document.addEventListener('astro:page-load', resolveAll);", "resolveAll();"),
-            ("site/src/components/Comments.astro", " data-astro-rerun", ""),
-            ("site/src/pages/wip/[id].astro", "    // Preview-only drafts must have a dev route, but articleRoute returns None for them in builds.\n    if (route.kind === WipRoute.Wip || route.kind === WipRoute.PreviewOnly) {", "    if (route.kind === WipRoute.Wip) {"),
+        for (relative, source_text, from, to) in [
+            ("site/src/scripts/knowledge-cards.js", Some(include_str!("../template-baselines/src/scripts/knowledge-cards.before-stage-b.js")), "document.addEventListener('astro:page-load', resolveAll);", "resolveAll();"),
+            ("site/src/components/Comments.astro", Some(include_str!("../template-baselines/src/components/Comments.before-stage-b.astro")), " data-astro-rerun", ""),
+            ("site/src/pages/wip/[id].astro", None, "    // Preview-only drafts must have a dev route, but articleRoute returns None for them in builds.\n    if (route.kind === WipRoute.Wip || route.kind === WipRoute.PreviewOnly) {", "    if (route.kind === WipRoute.Wip) {"),
         ] {
             let current = std::fs::read_to_string(template.join(relative)).unwrap();
-            let old = template_text(&current).replace(from, to);
+            let base = source_text.map(str::to_string).unwrap_or_else(|| current.clone());
+            let old = template_text(&base).replace(from, to);
             assert!(known_template(Path::new(relative), &old, ""), "{relative}");
             assert!(!known_template(Path::new(relative), &format!("{old}\n/* user edit */"), ""));
             let destination = project.join(relative);
