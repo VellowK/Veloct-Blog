@@ -55,6 +55,35 @@ pub struct GitHubPagesAdapter {
     write_interval: Duration,
 }
 
+enum PagesAction {
+    /// Pages is already configured for `gh-pages` at `/`.
+    Ready,
+    /// Pages is not enabled yet (`GET /pages` returned 404); call `POST /pages` after creating `gh-pages`.
+    Create,
+    /// GitHub auto-enabled `legacy` Pages on the default branch of a brand-new starter `<owner>.github.io`
+    /// repo (containing only README/LICENSE/.gitignore); call `PUT /pages` to switch to `gh-pages`.
+    SwitchToGhPages,
+}
+
+fn is_starter_repo_entries(entries: &[Value]) -> bool {
+    !entries.is_empty()
+        && entries.iter().all(|entry| {
+            entry["type"].as_str() == Some("file")
+                && entry["name"].as_str().is_some_and(|name| {
+                    matches!(
+                        name.to_ascii_lowercase().as_str(),
+                        "readme"
+                            | "readme.md"
+                            | "readme.txt"
+                            | "license"
+                            | "license.md"
+                            | "license.txt"
+                            | ".gitignore"
+                    )
+                })
+        })
+}
+
 impl GitHubPagesAdapter {
     pub fn new(target: FrozenTarget, token: String, client: Arc<dyn HttpClient>) -> Self {
         Self {
@@ -119,6 +148,9 @@ impl GitHubPagesAdapter {
         if !response.is_success() {
             return Err(self.fail(format!("GitHub 请求失败（HTTP {}）；请检查仓库是否已初始化 README、Token 的 Contents/Pages 权限、分支保护和额度。首次自动开启 Pages 还需要 Administration 写权限。不会强推或自动重试。", response.status)));
         }
+        if response.status == 204 || response.body.is_empty() {
+            return Ok(Some(Value::Null));
+        }
         serde_json::from_slice(&response.body)
             .map(Some)
             .map_err(|_| self.fail("GitHub 响应格式无效；无法确认部署状态。"))
@@ -143,7 +175,7 @@ impl GitHubPagesAdapter {
             .ok_or_else(|| self.fail("GitHub 未返回有效的 Git 对象 SHA；未继续更新分支。"))
     }
 
-    fn preflight(&self, repo: &str) -> Result<Option<Value>> {
+    fn preflight(&self, repo: &str) -> Result<PagesAction> {
         let info = self.required(repo, HttpMethod::Get, "", None)?;
         if !info["full_name"]
             .as_str()
@@ -162,22 +194,46 @@ impl GitHubPagesAdapter {
                 .fail("网站仓库需要先初始化 README，默认分支不能是 gh-pages。不会覆盖默认分支。"));
         }
         let pages = self.call(repo, HttpMethod::Get, "/pages", None, true)?;
-        if let Some(config) = &pages {
-            if config["source"]["branch"] != BRANCH
-                || config["source"]["path"] != "/"
-                || config["build_type"] == "workflow"
+        let Some(config) = pages else {
+            return Ok(PagesAction::Create);
+        };
+        // CNAME must not disappear when replacing the deployment tree. Custom-domain support needs
+        // its own explicit configuration/verification, so do not silently take over such sites.
+        if config["cname"].as_str().is_some_and(|s| !s.is_empty()) {
+            return Err(
+                self.fail("当前自动目标暂不接管已绑定自定义域名的 Pages；请保留原部署方式。")
+            );
+        }
+        if config["build_type"] == "workflow" {
+            return Err(self.fail("现有 Pages 不是 gh-pages / 根目录分支发布；请先手动确认迁移，不会覆盖现有发布设置或 Actions 工作流。"));
+        }
+        if config["source"]["branch"] == BRANCH && config["source"]["path"] == "/" {
+            return Ok(PagesAction::Ready);
+        }
+        // GitHub automatically enables legacy Pages on `main /` when a brand-new `<owner>.github.io`
+        // repo is initialized with a README. Switch it to `gh-pages /` ONLY when the default branch
+        // contains nothing beyond starter files (README/LICENSE/.gitignore), never taking over a
+        // real existing site.
+        if config["source"]["branch"] == branch && config["source"]["path"] == "/" {
+            let contents = self
+                .call(
+                    repo,
+                    HttpMethod::Get,
+                    &format!("/contents?ref={branch}"),
+                    None,
+                    true,
+                )
+                .ok()
+                .flatten();
+            if contents
+                .as_ref()
+                .and_then(Value::as_array)
+                .is_some_and(|entries| is_starter_repo_entries(entries))
             {
-                return Err(self.fail("现有 Pages 不是 gh-pages / 根目录分支发布；请先手动确认迁移，不会覆盖现有发布设置或 Actions 工作流。"));
-            }
-            // CNAME must not disappear when replacing the deployment tree. Custom-domain support needs
-            // its own explicit configuration/verification, so do not silently take over such sites.
-            if config["cname"].as_str().is_some_and(|s| !s.is_empty()) {
-                return Err(
-                    self.fail("当前自动目标暂不接管已绑定自定义域名的 Pages；请保留原部署方式。")
-                );
+                return Ok(PagesAction::SwitchToGhPages);
             }
         }
-        Ok(pages)
+        Err(self.fail("现有 Pages 不是 gh-pages / 根目录分支发布；请先手动确认迁移，不会覆盖现有发布设置或 Actions 工作流。"))
     }
 
     fn validate_payload(&self, payload: &PushPayload) -> Result<()> {
@@ -325,13 +381,24 @@ impl DeployAdapter for GitHubPagesAdapter {
                 Some(json!({"ref": "refs/heads/gh-pages", "sha": commit_sha})),
             )?;
         }
-        if pages.is_none() {
-            self.required(
-                repo,
-                Post,
-                "/pages",
-                Some(json!({"build_type": "legacy", "source": {"branch": BRANCH, "path": "/"}})),
-            )?;
+        match pages {
+            PagesAction::Ready => {}
+            PagesAction::Create => {
+                self.required(
+                    repo,
+                    Post,
+                    "/pages",
+                    Some(json!({"build_type": "legacy", "source": {"branch": BRANCH, "path": "/"}})),
+                )?;
+            }
+            PagesAction::SwitchToGhPages => {
+                self.required(
+                    repo,
+                    HttpMethod::Put,
+                    "/pages",
+                    Some(json!({"build_type": "legacy", "source": {"branch": BRANCH, "path": "/"}})),
+                )?;
+            }
         }
         // Ref updates (or initial Pages creation) trigger publishing. Never claim success for an
         // accepted commit or an older green build. Only the exact commit's built status is success.

@@ -26,7 +26,7 @@
 - （已全部完成，见下方 Done）
 
 ### P1 · 真实联调与缺陷修复
-- [ ] 其余平台真实云账号端到端验证（须用户明确授权，绝不在聊天索取密钥）：GitHub Pages、EdgeOne、S3/R2、Lsky Pro、语雀/飞书（Cloudflare Pages 已通过）。
+- [ ] 其余平台真实云账号端到端验证（须用户明确授权，绝不在聊天索取密钥）：EdgeOne 国际版、S3/R2、Lsky Pro、语雀/飞书（Cloudflare Pages、GitHub Pages、EdgeOne 国内版已通过）。
 
 ### P2 · 打包、发布与安全维护
 - [ ] 评估是否将 `npm` 一并打包进内置 Node 运行时（消除对系统 `npm` 或 `VELOCT_NPM` 的依赖）。
@@ -38,7 +38,10 @@
 
 ## Done（已完成）
 
-### 真实云端端到端验证（2026-12-26）
+### 真实云端端到端验证与外观更新（2026-12-26）
+- [x] **EdgeOne Pages（国内版）真实账号端到端验证通过**：新增默认忽略测试 [live_edgeone.rs](<crates/veloct-deploy/tests/live_edgeone.rs>)，驱动生产 `EdgeOnePagesAdapter` 对国内版项目 `makers-bzlz4c3clfnj` 一次跑通全链路（22.38s，部署 ID `dpxrmrcdlccg`）：校验 `Provider=Upload` 项目 → 获取临时 COS 凭据 → ZIP 打包并 HMAC-SHA1 签名直传 COS → 创建 Production 部署 → 轮询确认 `Success`。
+- [x] **GitHub Pages 真实账号端到端验证通过**：新增默认忽略测试 [live_github_pages.rs](<crates/veloct-deploy/tests/live_github_pages.rs>)，驱动生产 `GitHubPagesAdapter` 对 `VellowK/VellowK.github.io` 跑通两阶段真实部署与 `built` 精确提交校验（79.26s，线上地址 `https://vellowk.github.io/`）。实测顺带发现并修复一个真实边界缺陷：新建 `<用户名>.github.io` 仓库勾选 README 后 GitHub 会自动把 Pages 设为 `main /`，已在 [github_pages.rs](<crates/veloct-deploy/src/github_pages.rs>) 修复为当默认分支仅含初始 `README / LICENSE / .gitignore` 时自动通过 `PUT /pages` 切到 `gh-pages`，同时保留对已有真实站点和自定义域名的保护（`veloct-deploy` 单测 128 通过）。
+- [x] **替换应用图标**：从新设计图提取无白边透明底圆角矩形 `V.` 主图（1024×1024 RGBA），通过 `tauri icon` 全量重生 `src-tauri/icons-logo/` 及 `src-tauri/icons/` 下的 PNG / ICO / ICNS / 移动端资源，同步覆盖桌面窗口图标、任务栏图标、安装包图标与前端侧边栏品牌 Logo。
 - [x] **Cloudflare Pages 真实账号端到端验证通过**：新增默认忽略测试 [live_cloudflare.rs](<crates/veloct-deploy/tests/live_cloudflare.rs>)，驱动生产 `CloudflarePagesAdapter` 完整跑通三阶段实测（15.08s）：不存在项目拦截（`404 / 8000007` + `cloudflare-project-missing` 标记）→ 确认创建项目并首次直传（含 `index.html`、`assets/style.css`、`_headers` 与阶段轮询上线）→ 已有项目二次增量部署 → 测试后 `DELETE` 自动清理临时项目（`HTTP 200`）。
 
 ### P1 稳定性与体验修复（2026-12-25）

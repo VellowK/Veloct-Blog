@@ -175,6 +175,15 @@ fn repeated_deploy_reuses_blobs_replaces_tree_and_never_forces() {
 
 #[test]
 fn existing_sites_and_unmanaged_branches_are_never_taken_over() {
+    // A `main /` Pages site that has real site files (like index.html) must never be taken over.
+    let existing_main_site = response(
+        response(start(), 200, json!({"build_type":"legacy","source":{"branch":"main","path":"/"}})),
+        200,
+        json!([{"name":"README.md","type":"file"},{"name":"index.html","type":"file"}]),
+    );
+    assert!(adapter(&existing_main_site).push(&payload()).is_err());
+    assert!(existing_main_site.recorded().iter().all(|r| r.method == HttpMethod::Get));
+
     for config in [
         json!({"source":{"branch":"main","path":"/"}}),
         json!({"build_type":"workflow","source":{"branch":"gh-pages","path":"/"}}),
@@ -195,6 +204,32 @@ fn existing_sites_and_unmanaged_branches_are_never_taken_over() {
             .contains("不会覆盖")
     );
     assert!(c.recorded().iter().all(|r| r.method == HttpMethod::Get));
+}
+
+#[test]
+fn starter_root_repo_with_auto_enabled_main_pages_switches_to_gh_pages() {
+    let c = response(
+        start(),
+        200,
+        json!({"build_type":"legacy","source":{"branch":"main","path":"/"}}),
+    );
+    let c = response(c, 200, json!([{"name":"README.md","type":"file"}]));
+    let c = response(c, 404, json!({"message":"Not Found"}));
+    let c = response(c, 201, json!({"sha":blob_sha(&[0, 255, 1])}));
+    let c = response(c, 201, json!({"sha":TREE}));
+    let c = response(c, 201, json!({"sha":COMMIT}));
+    let c = response(c, 201, json!({"ref":"refs/heads/gh-pages"}));
+    let c = c.always(204, "");
+    let c = response(c, 200, json!({"status":"built","commit":COMMIT}));
+
+    let outcome = adapter(&c).push(&payload()).unwrap();
+    assert_eq!(outcome.url.as_deref(), Some("https://alice.github.io/"));
+    let requests = c.recorded();
+    assert!(requests.iter().any(|r| {
+        r.method == HttpMethod::Put
+            && r.url.ends_with("/pages")
+            && r.body.as_json().and_then(|v| v["source"]["branch"].as_str()) == Some("gh-pages")
+    }));
 }
 
 #[test]
