@@ -1,7 +1,7 @@
 {
   "name": "veloct-desktop",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.1.0",
   "license": "GPL-3.0-only",
   "type": "module",
   "description": "Veloct desktop workbench (React + TypeScript + Vite), rendered by the Tauri shell",

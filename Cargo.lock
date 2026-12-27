@@ -5170,7 +5170,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "veloct-app"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "git2",
  "parking_lot",
@@ -5196,7 +5196,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-attach"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "hex",
  "serde",
@@ -5214,7 +5214,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-backup"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "flate2",
  "hex",
@@ -5236,7 +5236,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-content"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5252,7 +5252,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-core"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "fs2",
  "hex",
@@ -5274,7 +5274,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-deploy"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -5296,7 +5296,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-desktop"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "git2",
@@ -5329,7 +5329,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-git"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "git2",
  "serde",
@@ -5342,7 +5342,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-github"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5352,7 +5352,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-logging"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5363,7 +5363,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-markdown"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "pulldown-cmark",
  "regex",
@@ -5378,7 +5378,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-process"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "parking_lot",
  "serde",
@@ -5391,7 +5391,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-release"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "git2",
  "hex",
@@ -5411,7 +5411,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-s3"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "hmac 0.12.1",
  "quick-xml 0.38.4",
@@ -5424,7 +5424,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-sidecar"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -5433,7 +5433,7 @@ dependencies = [
 
 [[package]]
 name = "veloct-storage"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "rusqlite",
  "rusqlite_migration",
